@@ -18,6 +18,7 @@ import com.vista.community.api.ReportController;
 import com.vista.community.api.dto.CreateReportRequest;
 import com.vista.community.api.dto.HandleReportRequest;
 import com.vista.community.api.dto.ReportResponse;
+import com.vista.community.application.CommunityProblem;
 import com.vista.community.application.ReportService;
 import java.time.Instant;
 import java.util.List;
@@ -28,6 +29,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -155,5 +157,28 @@ class ReportControllerTest {
         .andExpect(jsonPath("$.status").value("VISIBLE"));
 
     verify(reportService).restorePost(userId, postId);
+  }
+
+  @Test
+  @WithMockUser
+  @DisplayName("POST /api/v1/posts/{postId}/reports returns ProblemDetail when CommunityProblem is thrown")
+  void reportPost_selfReport_returns400ProblemDetail() throws Exception {
+    when(reportService.createReport(eq(userId), eq(postId), any(CreateReportRequest.class)))
+        .thenThrow(
+            CommunityProblem.of(
+                HttpStatus.BAD_REQUEST,
+                "SELF_REPORT_NOT_ALLOWED",
+                "Bạn không thể tự báo cáo bài viết của chính mình."));
+
+    var req = new CreateReportRequest("Spam hoặc quảng cáo không liên quan", "POST");
+
+    mockMvc
+        .perform(
+            post("/api/v1/posts/{postId}/reports", postId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(req)))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("SELF_REPORT_NOT_ALLOWED"))
+        .andExpect(jsonPath("$.detail").value("Bạn không thể tự báo cáo bài viết của chính mình."));
   }
 }

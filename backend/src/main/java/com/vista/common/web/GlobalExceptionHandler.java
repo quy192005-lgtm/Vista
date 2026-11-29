@@ -301,6 +301,11 @@ public class GlobalExceptionHandler {
     return problem;
   }
 
+  @ExceptionHandler(org.springframework.web.ErrorResponseException.class)
+  ProblemDetail errorResponse(org.springframework.web.ErrorResponseException exception) {
+    return exception.getBody();
+  }
+
   @ExceptionHandler(Exception.class)
   ProblemDetail unexpected(Exception exception, HttpServletRequest request) {
     log.error("Unhandled exception for request: {}", request.getRequestURI(), exception);

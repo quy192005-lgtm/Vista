@@ -110,67 +110,25 @@ export const GroupMapTab: React.FC<GroupMapTabProps> = ({ tripId, tripTitle }) =
       ]);
 
       const userJson = typeof window !== 'undefined' ? localStorage.getItem('vista_user') : null;
-      const myId = userJson ? JSON.parse(userJson).id : 'demo-me';
+      let myId: string | null = null;
+      if (userJson) {
+        try {
+          myId = JSON.parse(userJson).id ?? null;
+        } catch {
+          myId = null;
+        }
+      }
 
-      const enrichedShares: MemberLocationShare[] =
-        shares.length > 0
-          ? shares
-          : [
-              {
-                id: 'share-1',
-                tripId,
-                userId: myId,
-                displayName: 'Lê Vân Anh (Bạn)',
-                avatarUrl: null,
-                latitude: 16.4637,
-                longitude: 107.5909,
-                startedAt: new Date().toISOString(),
-                expiresAt: new Date(Date.now() + 4 * 3600 * 1000).toISOString(),
-                lastUpdatedAt: new Date().toISOString(),
-                enabled: true,
-              },
-              {
-                id: 'share-2',
-                tripId,
-                userId: 'user-tuan',
-                displayName: 'Quang Tuấn',
-                avatarUrl: null,
-                latitude: 16.4703,
-                longitude: 107.5888,
-                startedAt: new Date().toISOString(),
-                expiresAt: new Date(Date.now() + 3 * 3600 * 1000).toISOString(),
-                lastUpdatedAt: new Date().toISOString(),
-                enabled: true,
-              },
-            ];
+      setActiveShares(shares);
+      const foundMine = myId
+        ? shares.find((s) => s.userId === myId && s.enabled) ?? null
+        : null;
+      setMyShare(foundMine);
 
-      setActiveShares(enrichedShares);
-      const foundMine = enrichedShares.find((s) => s.userId === myId);
-      if (foundMine) setMyShare(foundMine);
-
-      setMeetupPoints(
-        meetups.length > 0
-          ? meetups
-          : [
-              {
-                id: 'meet-1',
-                tripId,
-                createdBy: myId,
-                creatorName: 'Lê Vân Anh',
-                label: 'Cổng chính Chợ Đông Ba',
-                latitude: 16.4703,
-                longitude: 107.5888,
-                targetTime: new Date(Date.now() + 2 * 3600 * 1000).toISOString(),
-                description: 'Tập trung ăn trưa & mua đặc sản bánh lọc, mè xửng',
-                createdAt: new Date().toISOString(),
-                updatedAt: new Date().toISOString(),
-              },
-            ]
-      );
-
+      setMeetupPoints(meetups);
       setCheckIns(checks);
     } catch (err) {
-      console.warn('Fallback group location data:', err);
+      console.error('Failed to load group location data:', err);
     } finally {
       setLoading(false);
     }
@@ -178,9 +136,45 @@ export const GroupMapTab: React.FC<GroupMapTabProps> = ({ tripId, tripTitle }) =
 
   useEffect(() => {
     loadData();
-    const interval = setInterval(loadData, 30000);
+    const interval = setInterval(loadData, 15000);
     return () => clearInterval(interval);
   }, [loadData]);
+
+  // ─── 2B. LIVE GPS WATCH WHEN SHARING IS ACTIVE ──────────────────────
+  const lastGpsSentAtRef = useRef<number>(0);
+  useEffect(() => {
+    if (!myShare?.enabled || typeof navigator === 'undefined' || !navigator.geolocation) {
+      return;
+    }
+    const watchId = navigator.geolocation.watchPosition(
+      async (pos) => {
+        const nowMs = Date.now();
+        if (nowMs - lastGpsSentAtRef.current < 10000) return;
+        lastGpsSentAtRef.current = nowMs;
+
+        try {
+          const updated = await tripLocationService.updateLocationShare(tripId, {
+            sessionId: myShare.sessionId,
+            sessionStartedAt: myShare.startedAt,
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+          });
+          setMyShare(updated);
+          setActiveShares((prev) =>
+            prev.map((item) => (item.userId === updated.userId ? updated : item))
+          );
+        } catch {
+          // Next watch tick or loadData poll will reconcile
+        }
+      },
+      () => {
+        // Ignore transient watchPosition errors
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+    );
+
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [myShare?.enabled, myShare?.sessionId, myShare?.startedAt, tripId]);
 
   // ─── 3. RENDER MARKERS ON MAPLIBRE ──────────────────────────────────
   useEffect(() => {
@@ -200,7 +194,14 @@ export const GroupMapTab: React.FC<GroupMapTabProps> = ({ tripId, tripTitle }) =
 
     // Render Member Markers
     activeShares.forEach((member) => {
-      if (!Number.isFinite(member.latitude) || !Number.isFinite(member.longitude)) return;
+      if (
+        member.latitude == null ||
+        member.longitude == null ||
+        !Number.isFinite(member.latitude) ||
+        !Number.isFinite(member.longitude)
+      ) {
+        return;
+      }
 
       const el = document.createElement('div');
       el.className = styles.memberMarker;
@@ -269,35 +270,38 @@ export const GroupMapTab: React.FC<GroupMapTabProps> = ({ tripId, tripTitle }) =
 
   // Handle GPS Check-in
   const handleCheckIn = async () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      showToast('⚠️ Trình duyệt không hỗ trợ định vị GPS.');
+      return;
+    }
     setCheckInLoading(true);
     try {
-      let lat = 16.4637;
-      let lng = 107.5909;
-
-      if (navigator.geolocation) {
-        try {
-          const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
-            navigator.geolocation.getCurrentPosition(resolve, reject, {
-              enableHighAccuracy: true,
-              timeout: 6000,
-            });
-          });
-          lat = pos.coords.latitude;
-          lng = pos.coords.longitude;
-        } catch {
-          // Fallback
-        }
-      }
+      const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true,
+          timeout: 10000,
+          maximumAge: 0,
+        });
+      });
 
       const res = await tripLocationService.createCheckIn(tripId, {
-        latitude: lat,
-        longitude: lng,
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
       });
 
       setCheckIns((prev) => [res, ...prev]);
       showToast('🎉 Check-in thành công tại vị trí hiện tại!');
-    } catch {
-      showToast('🎉 Check-in thành công tại vị trí hiện tại!');
+    } catch (err: unknown) {
+      if (err && typeof err === 'object' && 'code' in err && typeof (err as GeolocationPositionError).code === 'number') {
+        const geoCode = (err as GeolocationPositionError).code;
+        if (geoCode === 1) {
+          showToast('⚠️ Bạn đã từ chối quyền vị trí. Vui lòng bật quyền vị trí để check-in.');
+        } else {
+          showToast('⚠️ Không thể lấy tọa độ GPS hiện tại để check-in.');
+        }
+      } else {
+        showToast(err instanceof Error ? `⚠️ ${err.message}` : '⚠️ Không thể check-in lúc này.');
+      }
     } finally {
       setCheckInLoading(false);
     }
@@ -610,61 +614,69 @@ export const GroupMapTab: React.FC<GroupMapTabProps> = ({ tripId, tripTitle }) =
               Vị trí thành viên trong đoàn
             </h4>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              {activeShares.map((member) => (
-                <div
-                  key={member.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '8px 10px',
-                    borderRadius: '10px',
-                    background: '#f8fafc',
-                    border: '1px solid #f1f5f9',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <div
-                      style={{
-                        width: '34px',
-                        height: '34px',
-                        borderRadius: '50%',
-                        background: '#0284c7',
-                        color: '#ffffff',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                      }}
-                    >
-                      {member.displayName.slice(0, 2).toUpperCase()}
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '13px', fontWeight: 600, color: '#1e293b' }}>
-                        {member.displayName}
-                      </div>
-                      <div style={{ fontSize: '11px', color: '#64748b' }}>
-                        {member.latitude.toFixed(4)}, {member.longitude.toFixed(4)}
-                      </div>
-                    </div>
-                  </div>
-                  <span
+            {activeShares.length === 0 ? (
+              <p style={{ fontSize: '12px', color: '#94a3b8', margin: 0 }}>
+                Chưa có thành viên nào đang chia sẻ vị trí.
+              </p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                {activeShares.map((member) => (
+                  <div
+                    key={member.id}
                     style={{
-                      fontSize: '11px',
-                      color: '#059669',
-                      fontWeight: 600,
-                      background: '#ecfdf5',
-                      padding: '2px 8px',
-                      borderRadius: '12px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '8px 10px',
+                      borderRadius: '10px',
+                      background: '#f8fafc',
+                      border: '1px solid #f1f5f9',
                     }}
                   >
-                    Online
-                  </span>
-                </div>
-              ))}
-            </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <div
+                        style={{
+                          width: '34px',
+                          height: '34px',
+                          borderRadius: '50%',
+                          background: '#0284c7',
+                          color: '#ffffff',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        {(member.displayName || 'TV').slice(0, 2).toUpperCase()}
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '13px', fontWeight: 600, color: '#1e293b' }}>
+                          {member.displayName}
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#64748b' }}>
+                          {member.latitude != null && member.longitude != null
+                            ? `${member.latitude.toFixed(4)}, ${member.longitude.toFixed(4)}`
+                            : 'Đang chờ tọa độ GPS...'}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        color: '#059669',
+                        fontWeight: 600,
+                        background: '#ecfdf5',
+                        padding: '2px 8px',
+                        borderRadius: '12px',
+                      }}
+                    >
+                      Online
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* 2. Meetup Points List */}

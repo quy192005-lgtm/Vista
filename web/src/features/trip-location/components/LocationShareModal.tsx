@@ -36,28 +36,37 @@ export const LocationShareModal: React.FC<LocationShareModalProps> = ({
     setError(null);
 
     try {
-      // 1. Get current GPS position
-      let lat: number | undefined;
-      let lng: number | undefined;
-
-      if (navigator.geolocation) {
-        try {
-          const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
-            navigator.geolocation.getCurrentPosition(resolve, reject, {
-              enableHighAccuracy: true,
-              timeout: 6000,
-            });
-          });
-          lat = pos.coords.latitude;
-          lng = pos.coords.longitude;
-        } catch {
-          // GPS fallback: default destination area
-          lat = 16.0544;
-          lng = 108.2022;
-        }
+      // 1. Require real GPS position from browser
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        setError('Trình duyệt không hỗ trợ định vị GPS.');
+        return;
       }
 
-      const expiresAt = new Date(Date.now() + durationHours * 3600 * 1000).toISOString();
+      let pos: GeolocationPosition;
+      try {
+        pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy: true,
+            timeout: 10000,
+            maximumAge: 0,
+          });
+        });
+      } catch (geoErr: unknown) {
+        const code = (geoErr as GeolocationPositionError | undefined)?.code;
+        if (code === 1) {
+          setError('Bạn đã từ chối quyền truy cập vị trí. Vui lòng bật quyền vị trí trong trình duyệt để chia sẻ.');
+        } else if (code === 3) {
+          setError('Hết thời gian lấy tọa độ GPS. Vui lòng thử lại ở nơi có tín hiệu tốt hơn.');
+        } else {
+          setError('Không thể lấy vị trí GPS hiện tại. Vui lòng kiểm tra cài đặt vị trí và thử lại.');
+        }
+        return;
+      }
+
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      // Subtract 5s buffer so max 4h duration does not exceed backend now + 4h check due to clock skew
+      const expiresAt = new Date(Date.now() + durationHours * 3600 * 1000 - 5000).toISOString();
       const result = await tripLocationService.startLocationShare(tripId, {
         consent: true,
         expiresAt,
