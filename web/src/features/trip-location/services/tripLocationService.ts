@@ -47,7 +47,7 @@ async function handleResponse<T>(res: Response, defaultMessage: string): Promise
   try {
     const errorBody = await res.json();
     if (errorBody) {
-      errorMessage = errorBody.message || errorBody.title || errorBody.detail || defaultMessage;
+      errorMessage = errorBody.detail || errorBody.message || errorBody.title || defaultMessage;
       errorCode = errorBody.code || errorBody.error;
       errorDetail = errorBody.detail;
     }

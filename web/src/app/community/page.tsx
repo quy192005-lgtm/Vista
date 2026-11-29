@@ -130,9 +130,12 @@ export default function CommunityPage() {
   const [activeFilter, setActiveFilter] = useState('Tất cả');
   const [showAllTopics, setShowAllTopics] = useState(false);
 
-  // Saved items and post actions
+  // Saved items, shared post, and post actions
   const [savedPosts, setSavedPosts] = useState<Set<string>>(new Set());
   const [savedDests, setSavedDests] = useState<Set<string>>(new Set());
+  const [sharedPost, setSharedPost] = useState<Post | null>(null);
+  const [sharedPostLoading, setSharedPostLoading] = useState(false);
+  const [sharedPostError, setSharedPostError] = useState('');
   const [reportingPost, setReportingPost] = useState<Post | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -167,14 +170,22 @@ export default function CommunityPage() {
   useEffect(() => {
     const session = () => {
       try {
-        const token = localStorage.getItem('vista_token');
+        const token = localStorage.getItem('vista_token') || localStorage.getItem('vista_access_token');
         const userStr = localStorage.getItem('vista_user');
-        if (token && userStr) {
-          const user = JSON.parse(userStr);
-          setUserId(user.id ?? null);
-          setUserProfile(user);
+        if (token) {
+          if (userStr) {
+            const user = JSON.parse(userStr);
+            setUserId(user.id ?? null);
+            setUserProfile(user);
+          }
           void apiRequest<{ id: string; displayName?: string; avatarUrl?: string }>('/users/me')
-            .then(profile => { const current = JSON.parse(localStorage.getItem('vista_user') || '{}'); if (current.id === profile.id && localStorage.getItem('vista_token')) setUserProfile(profile); }).catch(() => {});
+            .then((profile) => {
+              if (localStorage.getItem('vista_token') || localStorage.getItem('vista_access_token')) {
+                setUserId(profile.id ?? null);
+                setUserProfile(profile);
+              }
+            })
+            .catch(() => {});
         } else {
           setUserId(null);
           setUserProfile(null);
@@ -196,6 +207,47 @@ export default function CommunityPage() {
       window.removeEventListener('vista-auth-change', refresh);
     };
   }, [load]);
+
+  // Load saved posts from localStorage per user
+  useEffect(() => {
+    try {
+      const storageKey = `vista_saved_posts_${userId ?? 'guest'}`;
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setSavedPosts(new Set(parsed.filter((v): v is string => typeof v === 'string')));
+          return;
+        }
+      }
+      setSavedPosts(new Set());
+    } catch {
+      setSavedPosts(new Set());
+    }
+  }, [userId]);
+
+  // Load shared post when ?postId=... is present in the URL
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const sharedId = params.get('postId');
+    if (!sharedId) return;
+    let active = true;
+    setSharedPostLoading(true);
+    setSharedPostError('');
+    apiRequest<Post>(`/posts/${encodeURIComponent(sharedId)}`)
+      .then((data) => {
+        if (active) setSharedPost(data);
+      })
+      .catch(() => {
+        if (active) setSharedPostError('Bài viết được chia sẻ không tồn tại hoặc đã bị xóa.');
+      })
+      .finally(() => {
+        if (active) setSharedPostLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => () => {
     photoRef.current.forEach((p) => URL.revokeObjectURL(p.preview));
@@ -227,6 +279,11 @@ export default function CommunityPage() {
       } else {
         next.add(postId);
         showToast('Đã lưu bài viết vào mục cá nhân.');
+      }
+      try {
+        localStorage.setItem(`vista_saved_posts_${userId ?? 'guest'}`, JSON.stringify([...next]));
+      } catch {
+        // Ignore storage quota errors
       }
       return next;
     });
@@ -704,53 +761,129 @@ export default function CommunityPage() {
           </div>
 
           {/* ══════════════════════════════════════════════════════════════════
+              SHARED POST DETAIL (WHEN OPENED VIA ?postId=...)
+             ══════════════════════════════════════════════════════════════════ */}
+          {(sharedPostLoading || sharedPostError || sharedPost) && (
+            <div
+              style={{
+                background: '#F0F9FF',
+                border: '1.5px solid #38BDF8',
+                borderRadius: 16,
+                padding: 14,
+                marginBottom: 18,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <span style={{ fontSize: 13.5, fontWeight: 700, color: '#0369A1' }}>
+                  Bài viết được chia sẻ
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSharedPost(null);
+                    setSharedPostError('');
+                    const url = new URL(window.location.href);
+                    url.searchParams.delete('postId');
+                    window.history.replaceState({}, '', url.pathname + url.search);
+                  }}
+                  style={{
+                    border: 'none',
+                    background: '#E0F2FE',
+                    color: '#0369A1',
+                    padding: '5px 10px',
+                    borderRadius: 8,
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Xem tất cả bài viết
+                </button>
+              </div>
+              {sharedPostLoading && <p style={{ fontSize: 13.5, color: '#0369A1', margin: 0 }}>Đang tải bài viết được chia sẻ…</p>}
+              {sharedPostError && <p style={{ fontSize: 13.5, color: '#E11D48', margin: 0 }}>{sharedPostError}</p>}
+              {sharedPost && (
+                <LivePostCard
+                  key={`shared-${sharedPost.id}:${userId ?? 'guest'}`}
+                  post={sharedPost}
+                  userId={userId}
+                  viewer={userProfile}
+                  isSaved={savedPosts.has(sharedPost.id)}
+                  onToggleSave={() => toggleSave(sharedPost.id)}
+                  onReport={() => setReportingPost(sharedPost)}
+                  onToast={showToast}
+                  onDelete={() => {
+                    setSharedPost(null);
+                    setPosts((old) => old.filter((p) => p.id !== sharedPost.id));
+                    setTotal((old) => Math.max(0, old - 1));
+                    showToast('Đã xóa bài viết.');
+                  }}
+                />
+              )}
+            </div>
+          )}
+
+          {/* ══════════════════════════════════════════════════════════════════
               POSTS FEED LIST
              ══════════════════════════════════════════════════════════════════ */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-            {error && (
-              <div role="alert">
-                <p>{error}</p>
-                <button type="button" onClick={() => void load(0)}>Thử tải lại bảng tin</button>
+          {(() => {
+            const visiblePosts =
+              activeFilter === 'Đã lưu'
+                ? posts.filter((p) => savedPosts.has(p.id))
+                : posts;
+
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+                {error && (
+                  <div role="alert">
+                    <p>{error}</p>
+                    <button type="button" onClick={() => void load(0)}>Thử tải lại bảng tin</button>
+                  </div>
+                )}
+                {!loading && !error && visiblePosts.length === 0 && (
+                  <p style={{ color: '#64748B', fontSize: 14, textAlign: 'center', padding: '24px 0' }}>
+                    {activeFilter === 'Đã lưu'
+                      ? 'Bạn chưa lưu bài viết nào. Hãy nhấn nút Lưu trên bài viết để xem lại tại đây.'
+                      : 'Chưa có bài viết. Hãy chia sẻ câu chuyện đầu tiên của bạn.'}
+                  </p>
+                )}
+                {visiblePosts.map((post) => (
+                  <LivePostCard
+                    key={`${post.id}:${userId ?? 'guest'}`}
+                    post={post}
+                    userId={userId}
+                    viewer={userProfile}
+                    isSaved={savedPosts.has(post.id)}
+                    onToggleSave={() => toggleSave(post.id)}
+                    onReport={() => setReportingPost(post)}
+                    onToast={showToast}
+                    onDelete={() => {
+                      setPosts((old) => old.filter((p) => p.id !== post.id));
+                      setTotal((old) => Math.max(0, old - 1));
+                      showToast('Đã xóa bài viết.');
+                    }}
+                  />
+                ))}
+
+                {loading && (
+                  <p style={{ textAlign: 'center', color: '#64748B', padding: '16px 0', fontSize: 13.5 }}>
+                    Đang tải thêm những câu chuyện tiếp theo…
+                  </p>
+                )}
+
+                {posts.length < total && !loading && activeFilter !== 'Đã lưu' && (
+                  <button
+                    type="button"
+                    className={styles.btnShareSubmit}
+                    style={{ width: '100%', margin: '10px 0 20px', background: '#F1F5F9', color: '#0284C7' }}
+                    onClick={() => void load(page + 1)}
+                  >
+                    Xem thêm câu chuyện khác
+                  </button>
+                )}
               </div>
-            )}
-            {!loading && !error && posts.length === 0 && (
-              <p>Chưa có bài viết. Hãy chia sẻ câu chuyện đầu tiên của bạn.</p>
-            )}
-            {posts.map((post) => (
-              <LivePostCard
-                key={`${post.id}:${userId ?? 'guest'}`}
-                post={post}
-                userId={userId}
-                viewer={userProfile}
-                isSaved={savedPosts.has(post.id)}
-                onToggleSave={() => toggleSave(post.id)}
-                onReport={() => setReportingPost(post)}
-                onToast={showToast}
-                onDelete={() => {
-                  setPosts((old) => old.filter((p) => p.id !== post.id));
-                  setTotal((old) => Math.max(0, old - 1));
-                  showToast('Đã xóa bài viết.');
-                }}
-              />
-            ))}
-
-            {loading && (
-              <p style={{ textAlign: 'center', color: '#64748B', padding: '16px 0', fontSize: 13.5 }}>
-                Đang tải thêm những câu chuyện tiếp theo…
-              </p>
-            )}
-
-            {posts.length < total && !loading && (
-              <button
-                type="button"
-                className={styles.btnShareSubmit}
-                style={{ width: '100%', margin: '10px 0 20px', background: '#F1F5F9', color: '#0284C7' }}
-                onClick={() => void load(page + 1)}
-              >
-                Xem thêm câu chuyện khác
-              </button>
-            )}
-          </div>
+            );
+          })()}
         </main>
 
         {/* ══════════════════════════════════════════════════════════════════
@@ -868,7 +1001,7 @@ function PostDropdownMenu({
   onDelete,
 }: {
   onCopy: () => void;
-  onReport: () => void;
+  onReport?: () => void;
   onDelete?: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -909,17 +1042,19 @@ function PostDropdownMenu({
             <span>Sao chép liên kết</span>
           </button>
 
-          <button
-            type="button"
-            className={`${styles.dropdownItem} ${styles.dropdownItemDanger}`}
-            onClick={() => {
-              setOpen(false);
-              onReport();
-            }}
-          >
-            <Flag size={15} strokeWidth={1.8} />
-            <span>Báo cáo vi phạm</span>
-          </button>
+          {onReport && (
+            <button
+              type="button"
+              className={`${styles.dropdownItem} ${styles.dropdownItemDanger}`}
+              onClick={() => {
+                setOpen(false);
+                onReport();
+              }}
+            >
+              <Flag size={15} strokeWidth={1.8} />
+              <span>Báo cáo vi phạm</span>
+            </button>
+          )}
 
           {onDelete && (
             <button
@@ -1000,6 +1135,12 @@ function LivePostCard({
     }
   };
 
+  const isOwner = !!userId && post.author.id.toLowerCase() === userId.toLowerCase();
+  const shareUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/community?postId=${post.id}`
+      : `/community?postId=${post.id}`;
+
   return (
     <article className={styles.storyPostCard}>
       <header className={styles.postHeaderRow}>
@@ -1023,12 +1164,12 @@ function LivePostCard({
 
         <PostDropdownMenu
           onCopy={() => {
-            navigator.clipboard?.writeText(window.location.href);
+            navigator.clipboard?.writeText(shareUrl);
             onToast('Đã sao chép liên kết bài viết!');
           }}
-          onReport={onReport}
+          onReport={!isOwner ? onReport : undefined}
           onDelete={
-            post.author.id === userId
+            isOwner
               ? async () => {
                   if (window.confirm('Bạn có chắc muốn xóa bài đăng này?')) {
                     await apiRequest(`/posts/${post.id}`, { method: 'DELETE' });
@@ -1091,8 +1232,8 @@ function LivePostCard({
           type="button"
           className={styles.dockActionBtn}
           onClick={() => {
-            navigator.clipboard?.writeText(window.location.href);
-            onToast('Đã sao chép liên kết!');
+            navigator.clipboard?.writeText(shareUrl);
+            onToast('Đã sao chép liên kết bài viết!');
           }}
         >
           <Share2 size={18} strokeWidth={1.8} />
@@ -1151,7 +1292,7 @@ function ReportDialogModal({
     setSubmitting(true);
     setError('');
     try {
-      const fullReason = note.trim() ? `${selectedReason}: ${note.trim()}` : selectedReason;
+      const fullReason = (note.trim() ? `${selectedReason}: ${note.trim()}` : selectedReason).slice(0, 500);
       await apiRequest(
         `/posts/${post.id}/reports`,
         json('POST', { reason: fullReason, targetType: 'POST' })

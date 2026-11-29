@@ -57,14 +57,14 @@ public class ReportService {
 
     // 1. Kiểm tra bài viết có tồn tại và chưa bị tác giả xóa không
     var postRows =
-        db.queryForList("SELECT id, author_id, status, deleted_at FROM posts WHERE id = ?", postId);
+        db.queryForList("SELECT id, user_id, status, deleted_at FROM posts WHERE id = ?", postId);
     if (postRows.isEmpty() || postRows.getFirst().get("deleted_at") != null) {
       throw of(
           NOT_FOUND, "POST_NOT_FOUND", "Không tìm thấy bài viết cần báo cáo hoặc bài đã bị xóa.");
     }
 
     // 1.1 Không cho phép tác giả tự báo cáo bài viết của chính mình
-    Object authorIdVal = postRows.getFirst().get("author_id");
+    Object authorIdVal = postRows.getFirst().get("user_id");
     if (authorIdVal != null && reporterId.toString().equalsIgnoreCase(authorIdVal.toString())) {
       throw of(
           BAD_REQUEST,

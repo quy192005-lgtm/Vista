@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,16 +30,24 @@ async function main() {
 
   console.log('\x1b[33m%s\x1b[0m', '⚡ [VISTA AI] Port 8000 chưa chạy, đang tự động kích hoạt Python AI Service song song...');
   const isWindows = process.platform === 'win32';
-  const pythonCmd = isWindows ? 'python' : 'python3';
+  const venvPython = isWindows
+    ? path.join(aiDir, '.venv', 'Scripts', 'python.exe')
+    : path.join(aiDir, '.venv', 'bin', 'python');
+  const pythonCmd = fs.existsSync(venvPython) ? venvPython : (isWindows ? 'python' : 'python3');
+
+  const env = {
+    ...process.env,
+    PYTHONIOENCODING: 'utf-8',
+    PYTHONUTF8: '1'
+  };
+  if (!env.INTERNAL_TOKEN && !env.DEV) {
+    env.DEV = '1';
+  }
 
   try {
     const child = spawn(pythonCmd, ['run.py'], {
       cwd: aiDir,
-      env: {
-        ...process.env,
-        PYTHONIOENCODING: 'utf-8',
-        PYTHONUTF8: '1'
-      },
+      env,
       detached: true,
       stdio: 'ignore'
     });

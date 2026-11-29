@@ -9,8 +9,8 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Chuẩn hóa tên thành phố/địa danh du lịch phổ biến sang tên tỉnh hành chính trong DB
- * và hỗ trợ fallback tìm kiếm địa điểm PUBLISHED cho AI Planner.
+ * Chuẩn hóa tên thành phố/địa danh du lịch phổ biến sang tên tỉnh hành chính trong DB và hỗ trợ
+ * fallback tìm kiếm địa điểm PUBLISHED cho AI Planner.
  */
 public final class ProvinceAliasResolver {
 

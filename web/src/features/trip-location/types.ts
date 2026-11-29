@@ -4,12 +4,13 @@ export interface MemberLocationShare {
   userId: string;
   displayName: string;
   avatarUrl?: string | null;
-  latitude: number;
-  longitude: number;
+  latitude: number | null;
+  longitude: number | null;
   startedAt: string;
   expiresAt: string;
-  lastUpdatedAt: string;
+  lastUpdatedAt: string | null;
   enabled: boolean;
+  sessionId?: string | null;
 }
 
 export interface MeetupPoint {
@@ -46,7 +47,8 @@ export interface StartLocationSharePayload {
 }
 
 export interface UpdateLocationSharePayload {
-  sessionStartedAt: string;
+  sessionId?: string | null;
+  sessionStartedAt?: string;
   latitude: number;
   longitude: number;
 }

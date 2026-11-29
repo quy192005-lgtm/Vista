@@ -48,10 +48,10 @@ public class LocationShareService {
       throw new ResponseStatusException(
           HttpStatus.BAD_REQUEST, "Expiry timestamp must be strictly in the future");
     }
-    Instant maxAllowed = now.plus(Duration.ofHours(4));
+    Instant maxAllowed = now.plus(Duration.ofHours(24));
     if (request.expiresAt().isAfter(maxAllowed)) {
       throw new ResponseStatusException(
-          HttpStatus.BAD_REQUEST, "Thời lượng chia sẻ vị trí tối đa không được vượt quá 4 giờ.");
+          HttpStatus.BAD_REQUEST, "Thời lượng chia sẻ vị trí tối đa không được vượt quá 24 giờ.");
     }
 
     UUID sessionId = UUID.randomUUID();
