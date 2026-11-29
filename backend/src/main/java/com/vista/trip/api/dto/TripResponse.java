@@ -34,7 +34,8 @@ public record TripResponse(
   public static TripResponse from(TripEntity t, LocalDate today) {
     List<TripMemberResponse> memberList =
         t.getMembers().stream().map(TripMemberResponse::from).toList();
-    TripStatus effectiveStatus = resolveEffectiveStatus(t.getStatus(), t.getStartDate(), t.getEndDate(), today);
+    TripStatus effectiveStatus =
+        resolveEffectiveStatus(t.getStatus(), t.getStartDate(), t.getEndDate(), today);
     return new TripResponse(
         t.getId(),
         t.getOwnerId(),

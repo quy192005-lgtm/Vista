@@ -161,7 +161,8 @@ class ReportControllerTest {
 
   @Test
   @WithMockUser
-  @DisplayName("POST /api/v1/posts/{postId}/reports returns ProblemDetail when CommunityProblem is thrown")
+  @DisplayName(
+      "POST /api/v1/posts/{postId}/reports returns ProblemDetail when CommunityProblem is thrown")
   void reportPost_selfReport_returns400ProblemDetail() throws Exception {
     when(reportService.createReport(eq(userId), eq(postId), any(CreateReportRequest.class)))
         .thenThrow(
