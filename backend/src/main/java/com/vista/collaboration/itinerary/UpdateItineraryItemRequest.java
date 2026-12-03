@@ -1,7 +1,9 @@
 package com.vista.collaboration.itinerary;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.UUID;
 
@@ -13,6 +15,12 @@ public class UpdateItineraryItemRequest {
   private LocalTime endTime;
   private Integer sortOrder;
   private String note;
+
+  /** Chuyển điểm dừng sang ngày khác theo dayId hoặc stopDate (validate trong khoảng trip). */
+  private UUID dayId;
+
+  @JsonAlias({"tripDate", "date"})
+  private LocalDate stopDate;
 
   /**
    * Optimistic concurrency — client gửi updatedAt hiện tại của item. Server từ chối nếu giá trị
@@ -77,5 +85,21 @@ public class UpdateItineraryItemRequest {
 
   public void setExpectedUpdatedAt(Instant expectedUpdatedAt) {
     this.expectedUpdatedAt = expectedUpdatedAt;
+  }
+
+  public UUID getDayId() {
+    return dayId;
+  }
+
+  public void setDayId(UUID dayId) {
+    this.dayId = dayId;
+  }
+
+  public LocalDate getStopDate() {
+    return stopDate;
+  }
+
+  public void setStopDate(LocalDate stopDate) {
+    this.stopDate = stopDate;
   }
 }
