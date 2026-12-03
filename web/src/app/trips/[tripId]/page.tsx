@@ -1655,33 +1655,89 @@ export default function TripDetailPage() {
     }
   };
 
-  // Date validation helper (V-01: Bước 9)
+  const toIsoDateInput = (dateStr?: string): string => {
+    if (!dateStr) return '';
+    const parts = parseDateParts(dateStr);
+    if (!parts || !parts.year) return '';
+    if (!isValidCalendarDate(parts.year, parts.month, parts.day)) return '';
+    return `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
+  };
+
+  const toViDateString = (isoOrVi?: string): string => {
+    if (!isoOrVi) return '';
+    const parts = parseDateParts(isoOrVi);
+    if (!parts) return '';
+    const tripBounds = validateAndParseTripDates(trip?.startDate, trip?.endDate);
+    const year = parts.year || tripBounds.startDate?.getFullYear() || new Date().getFullYear();
+    if (!isValidCalendarDate(year, parts.month, parts.day)) return '';
+    return `${String(parts.day).padStart(2, '0')}/${String(parts.month).padStart(2, '0')}/${year}`;
+  };
+
+  const tripDateBounds = useMemo(() => {
+    const parsed = validateAndParseTripDates(trip?.startDate, trip?.endDate);
+    if (!parsed.isValid || !parsed.startDate || !parsed.endDate) {
+      return { minIso: '', maxIso: '', minVi: '', maxVi: '' };
+    }
+    const fmtIso = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const fmtVi = (d: Date) =>
+      `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+    return {
+      minIso: fmtIso(parsed.startDate),
+      maxIso: fmtIso(parsed.endDate),
+      minVi: fmtVi(parsed.startDate),
+      maxVi: fmtVi(parsed.endDate),
+    };
+  }, [trip?.startDate, trip?.endDate]);
+
+  const resolveDayNumberFromDate = (dateStr: string, tripStart?: string, tripEnd?: string): number | null => {
+    const parts = parseDateParts(dateStr);
+    const tripBounds = validateAndParseTripDates(tripStart, tripEnd);
+    if (!parts || !tripBounds.isValid || !tripBounds.startDate || !tripBounds.endDate) return null;
+    const year = parts.year || tripBounds.startDate.getFullYear();
+    if (!isValidCalendarDate(year, parts.month, parts.day)) return null;
+    const target = new Date(year, parts.month - 1, parts.day, 12, 0, 0);
+    if (target.getTime() < tripBounds.startDate.getTime() || target.getTime() > tripBounds.endDate.getTime()) {
+      return null;
+    }
+    return Math.round((target.getTime() - tripBounds.startDate.getTime()) / 86400000) + 1;
+  };
+
+  // Date validation helper (V-01)
   const validateDateAgainstTrip = (
     dateStr: string,
     tripStart?: string,
     tripEnd?: string
   ): { isValid: boolean; error?: string } => {
-    if (!dateStr || !dateStr.trim()) return { isValid: true };
+    const tripBounds = validateAndParseTripDates(tripStart, tripEnd);
+    const fmt = (d: Date) =>
+      `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+
+    if (!dateStr || !dateStr.trim()) {
+      if (tripBounds.isValid && tripBounds.startDate && tripBounds.endDate) {
+        return {
+          isValid: false,
+          error: `Ngày của điểm dừng phải nằm trong thời gian chuyến đi (${fmt(tripBounds.startDate)} – ${fmt(tripBounds.endDate)}).`,
+        };
+      }
+      return { isValid: false, error: 'Vui lòng chọn ngày cho điểm dừng.' };
+    }
     const parts = parseDateParts(dateStr);
     if (!parts) {
-      return { isValid: false, error: 'Định dạng ngày không hợp lệ. Vui lòng nhập định dạng dd/mm/yyyy' };
+      return { isValid: false, error: 'Định dạng ngày không hợp lệ. Vui lòng chọn ngày theo lịch.' };
     }
-    const tripBounds = validateAndParseTripDates(tripStart, tripEnd);
     if (!tripBounds.isValid || !tripBounds.startDate || !tripBounds.endDate) {
       return { isValid: true };
     }
     const year = parts.year || tripBounds.startDate.getFullYear();
     if (!isValidCalendarDate(year, parts.month, parts.day)) {
-      return { isValid: false, error: 'Ngày đã chọn không tồn tại trên lịch' };
+      return { isValid: false, error: 'Ngày đã chọn không tồn tại trên lịch.' };
     }
     const target = new Date(year, parts.month - 1, parts.day, 12, 0, 0);
     if (target.getTime() < tripBounds.startDate.getTime() || target.getTime() > tripBounds.endDate.getTime()) {
-      const fmt = (d: Date) =>
-        `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
-      const formattedTarget = `${String(parts.day).padStart(2, '0')}/${String(parts.month).padStart(2, '0')}/${year}`;
       return {
         isValid: false,
-        error: `Ngày ${formattedTarget} nằm ngoài khoảng chuyến đi (${fmt(tripBounds.startDate)} – ${fmt(tripBounds.endDate)})`,
+        error: `Ngày của điểm dừng phải nằm trong thời gian chuyến đi (${fmt(tripBounds.startDate)} – ${fmt(tripBounds.endDate)}).`,
       };
     }
     return { isValid: true };
@@ -1833,15 +1889,17 @@ export default function TripDetailPage() {
   const handleSaveNewActivity = async (confirmedOverlap = false) => {
     if (!newStopTitle.trim() || !trip) return;
 
-    // 1. Date bounds check (V-01 / Bước 9)
-    if (newStopCustomDate.trim()) {
-      const dateCheck = validateDateAgainstTrip(newStopCustomDate, trip.startDate, trip.endDate);
-      if (!dateCheck.isValid) {
-        setAddStopDateError(dateCheck.error || 'Ngày nằm ngoài khoảng chuyến đi');
-        showToast(`❌ Lỗi: ${dateCheck.error}`);
-        return;
-      }
+    // 1. Date bounds check (V-01 - không cho bỏ trống hoặc chọn ngoài khoảng)
+    const dateCheck = validateDateAgainstTrip(newStopCustomDate, trip.startDate, trip.endDate);
+    if (!dateCheck.isValid) {
+      const msg = dateCheck.error || 'Ngày của điểm dừng phải nằm trong thời gian chuyến đi.';
+      setAddStopDateError(msg);
+      showToast(`❌ ${msg}`);
+      return;
     }
+
+    const effectiveNewDay =
+      resolveDayNumberFromDate(newStopCustomDate, trip.startDate, trip.endDate) ?? newStopDay;
 
     const timeCheck = validateTimeRange(newStopTime);
     if (timeCheck) {
@@ -1866,7 +1924,7 @@ export default function TripDetailPage() {
     };
 
     const currentDays = JSON.parse(JSON.stringify(trip.itineraryDays || [])) as DayPlanItem[];
-    const targetDayIdx = currentDays.findIndex((d) => d.dayNumber === newStopDay);
+    const targetDayIdx = currentDays.findIndex((d) => d.dayNumber === effectiveNewDay);
     const targetActivities = targetDayIdx >= 0 ? currentDays[targetDayIdx].activities || [] : [];
 
     // 2. Overlap check (V-02 / Bước 10, 11, 12)
@@ -1876,7 +1934,7 @@ export default function TripDetailPage() {
         setOverlapWarningDialog({
           isOpen: true,
           isEditing: false,
-          targetDay: newStopDay,
+          targetDay: effectiveNewDay,
           activityData: newAct,
           overlapWithTitle: overlapCheck.conflictAct.title,
           overlapWithTime: overlapCheck.conflictAct.timeRange || overlapCheck.conflictAct.timeSlot || 'chưa rõ',
@@ -1892,44 +1950,55 @@ export default function TripDetailPage() {
 
     const isUuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     let resolvedDayId = targetDayIdx >= 0 ? currentDays[targetDayIdx].id : undefined;
+    const stopDateIso = toIsoDateInput(newStopCustomDate) || toIsoDateOffset(trip.startDate, effectiveNewDay - 1);
 
     if (tripId && isUuidRegex.test(String(tripId))) {
       try {
         if (!resolvedDayId || !isUuidRegex.test(resolvedDayId)) {
-          const tripDateIso = toIsoDateOffset(trip.startDate, newStopDay - 1);
           try {
             const createdDay = await apiRequest<any>(`/trips/${tripId}/itinerary/days`, {
               method: 'POST',
-              body: JSON.stringify({ dayNumber: newStopDay, tripDate: tripDateIso }),
+              body: JSON.stringify({ dayNumber: effectiveNewDay, tripDate: stopDateIso }),
             });
             if (createdDay?.id) resolvedDayId = String(createdDay.id);
-          } catch {
-            const existingBackendDays = await apiRequest<any[]>(`/trips/${tripId}/itinerary/days`).catch(() => []);
-            const foundDay = Array.isArray(existingBackendDays)
-              ? existingBackendDays.find((d) => Number(d.dayNumber) === newStopDay)
-              : null;
-            if (foundDay?.id) resolvedDayId = String(foundDay.id);
+          } catch (dayErr: any) {
+            // Chỉ fallback tìm ngày có sẵn nếu bị 409 trùng ngày; nếu 400 (sai ngày) thì báo lỗi luôn
+            if (dayErr?.status === 409) {
+              const existingBackendDays = await apiRequest<any[]>(`/trips/${tripId}/itinerary/days`).catch(() => []);
+              const foundDay = Array.isArray(existingBackendDays)
+                ? existingBackendDays.find((d) => Number(d.dayNumber) === effectiveNewDay)
+                : null;
+              if (foundDay?.id) resolvedDayId = String(foundDay.id);
+            } else {
+              throw dayErr;
+            }
           }
         }
 
-        if (resolvedDayId && isUuidRegex.test(resolvedDayId)) {
-          const { startTime, endTime } = parseTimeRangeForApi(newAct.timeRange);
-          const createdItem = await apiRequest<any>(`/itinerary/days/${resolvedDayId}/items`, {
-            method: 'POST',
-            body: JSON.stringify({
-              customStopName: newAct.title,
-              startTime: startTime || null,
-              endTime: endTime || null,
-              sortOrder: targetActivities.length,
-              note: newAct.description || null,
-            }),
-          });
-          if (createdItem?.id) {
-            newAct.id = String(createdItem.id);
-          }
+        if (!resolvedDayId || !isUuidRegex.test(resolvedDayId)) {
+          throw new Error('Không xác định được ngày lộ trình hợp lệ trên máy chủ.');
         }
-      } catch (err) {
-        console.warn('Create itinerary item sync fallback:', err);
+
+        const { startTime, endTime } = parseTimeRangeForApi(newAct.timeRange);
+        const createdItem = await apiRequest<any>(`/itinerary/days/${resolvedDayId}/items`, {
+          method: 'POST',
+          body: JSON.stringify({
+            customStopName: newAct.title,
+            startTime: startTime || null,
+            endTime: endTime || null,
+            sortOrder: targetActivities.length,
+            note: newAct.description || null,
+            stopDate: stopDateIso,
+          }),
+        });
+        if (createdItem?.id) {
+          newAct.id = String(createdItem.id);
+        }
+      } catch (err: any) {
+        const msg = err?.message || 'Không thể lưu điểm dừng mới. Vui lòng kiểm tra lại ngày và thử lại.';
+        setAddStopDateError(msg);
+        showToast(`❌ ${msg}`);
+        return;
       }
     }
 
@@ -1940,12 +2009,12 @@ export default function TripDetailPage() {
         activities: [...(currentDays[targetDayIdx].activities || []), newAct],
       };
     } else {
-      const dayMeta = getTripDayMeta(trip.startDate, trip.endDate, newStopDay);
+      const dayMeta = getTripDayMeta(trip.startDate, trip.endDate, effectiveNewDay);
       currentDays.push({
         ...(resolvedDayId ? { id: resolvedDayId } : {}),
-        dayNumber: newStopDay,
-        title: `Ngày ${newStopDay} — Lộ trình tự do`,
-        dateStr: dayMeta.fullDateStr || `Ngày ${newStopDay}`,
+        dayNumber: effectiveNewDay,
+        title: `Ngày ${effectiveNewDay} — Lộ trình tự do`,
+        dateStr: dayMeta.fullDateStr || `Ngày ${effectiveNewDay}`,
         activities: [newAct],
       });
       currentDays.sort((a, b) => a.dayNumber - b.dayNumber);
@@ -1960,8 +2029,8 @@ export default function TripDetailPage() {
     setNewStopImage('');
     showToast(
       confirmedOverlap
-        ? `⚠️ Đã lưu điểm dừng "${newAct.title}" vào Ngày ${newStopDay} (có cảnh báo chồng giờ).`
-        : `🎉 Đã thêm điểm dừng mới: "${newAct.title}" vào Ngày ${newStopDay}!`
+        ? `⚠️ Đã lưu điểm dừng "${newAct.title}" vào Ngày ${effectiveNewDay} (có cảnh báo chồng giờ).`
+        : `🎉 Đã thêm điểm dừng mới: "${newAct.title}" vào Ngày ${effectiveNewDay}!`
     );
   };
 
@@ -1969,15 +2038,17 @@ export default function TripDetailPage() {
   const handleSaveEditedActivity = async (confirmedOverlap = false) => {
     if (!editingStop || !trip || !editStopTitle.trim()) return;
 
-    // 1. Date bounds check (V-01 / Bước 9)
-    if (editStopCustomDate.trim()) {
-      const dateCheck = validateDateAgainstTrip(editStopCustomDate, trip.startDate, trip.endDate);
-      if (!dateCheck.isValid) {
-        setEditStopDateError(dateCheck.error || 'Ngày nằm ngoài khoảng chuyến đi');
-        showToast(`❌ Lỗi: ${dateCheck.error}`);
-        return;
-      }
+    // 1. Date bounds check (V-01 - không cho bỏ trống hoặc chọn ngoài khoảng)
+    const dateCheck = validateDateAgainstTrip(editStopCustomDate, trip.startDate, trip.endDate);
+    if (!dateCheck.isValid) {
+      const msg = dateCheck.error || 'Ngày của điểm dừng phải nằm trong thời gian chuyến đi.';
+      setEditStopDateError(msg);
+      showToast(`❌ ${msg}`);
+      return;
     }
+
+    const effectiveEditDay =
+      resolveDayNumberFromDate(editStopCustomDate, trip.startDate, trip.endDate) ?? editStopTargetDay;
 
     const editTimeCheck = validateTimeRange(editStopTime);
     if (editTimeCheck) {
@@ -2011,7 +2082,7 @@ export default function TripDetailPage() {
     };
 
     const currentDays = JSON.parse(JSON.stringify(trip.itineraryDays || [])) as DayPlanItem[];
-    const targetDayPlan = currentDays.find((d) => d.dayNumber === editStopTargetDay);
+    const targetDayPlan = currentDays.find((d) => d.dayNumber === effectiveEditDay);
     const targetActivities = targetDayPlan?.activities || [];
 
     // 2. Overlap check (V-02)
@@ -2019,13 +2090,13 @@ export default function TripDetailPage() {
       const overlapCheck = findTimeOverlap(
         updatedAct.timeRange || '',
         targetActivities,
-        editingStop.dayNumber === editStopTargetDay ? editingStop.activity.id : undefined
+        editingStop.dayNumber === effectiveEditDay ? editingStop.activity.id : undefined
       );
       if (overlapCheck.hasOverlap && overlapCheck.conflictAct) {
         setOverlapWarningDialog({
           isOpen: true,
           isEditing: true,
-          targetDay: editStopTargetDay,
+          targetDay: effectiveEditDay,
           activityData: updatedAct,
           overlapWithTitle: overlapCheck.conflictAct.title,
           overlapWithTime: overlapCheck.conflictAct.timeRange || overlapCheck.conflictAct.timeSlot || 'chưa rõ',
@@ -2041,46 +2112,52 @@ export default function TripDetailPage() {
 
     const isUuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const isUuidAct = isUuidRegex.test(editingStop.activity.id);
+    const editStopDateIso =
+      toIsoDateInput(editStopCustomDate) || toIsoDateOffset(trip.startDate, effectiveEditDay - 1);
 
-    // Step 6: Move activity between days
-    if (editingStop.dayNumber !== editStopTargetDay) {
-      let targetDayId = currentDays.find((d) => d.dayNumber === editStopTargetDay)?.id;
+    // Step 6: Move activity between days or update in place
+    if (editingStop.dayNumber !== effectiveEditDay) {
+      let targetDayId = currentDays.find((d) => d.dayNumber === effectiveEditDay)?.id;
       if (tripId && isUuidRegex.test(String(tripId)) && isUuidAct) {
         try {
-          await apiRequest(`/itinerary/items/${editingStop.activity.id}`, { method: 'DELETE' }).catch(() => {});
           if (!targetDayId || !isUuidRegex.test(targetDayId)) {
-            const tripDateIso = toIsoDateOffset(trip.startDate, editStopTargetDay - 1);
             try {
               const createdDay = await apiRequest<any>(`/trips/${tripId}/itinerary/days`, {
                 method: 'POST',
-                body: JSON.stringify({ dayNumber: editStopTargetDay, tripDate: tripDateIso }),
+                body: JSON.stringify({ dayNumber: effectiveEditDay, tripDate: editStopDateIso }),
               });
               if (createdDay?.id) targetDayId = String(createdDay.id);
-            } catch {
-              const fetchedDays = await apiRequest<any[]>(`/trips/${tripId}/itinerary/days`).catch(() => []);
-              const foundDay = Array.isArray(fetchedDays)
-                ? fetchedDays.find((d) => Number(d.dayNumber) === editStopTargetDay)
-                : null;
-              if (foundDay?.id) targetDayId = String(foundDay.id);
+            } catch (dayErr: any) {
+              if (dayErr?.status === 409) {
+                const fetchedDays = await apiRequest<any[]>(`/trips/${tripId}/itinerary/days`).catch(() => []);
+                const foundDay = Array.isArray(fetchedDays)
+                  ? fetchedDays.find((d) => Number(d.dayNumber) === effectiveEditDay)
+                  : null;
+                if (foundDay?.id) targetDayId = String(foundDay.id);
+              } else {
+                throw dayErr;
+              }
             }
           }
           if (targetDayId && isUuidRegex.test(targetDayId)) {
             const { startTime, endTime } = parseTimeRangeForApi(updatedAct.timeRange);
-            const targetActs = currentDays.find((d) => d.dayNumber === editStopTargetDay)?.activities || [];
-            const createdItem = await apiRequest<any>(`/itinerary/days/${targetDayId}/items`, {
-              method: 'POST',
+            await apiRequest(`/itinerary/items/${editingStop.activity.id}`, {
+              method: 'PATCH',
               body: JSON.stringify({
+                dayId: targetDayId,
+                stopDate: editStopDateIso,
                 customStopName: updatedAct.title,
                 startTime: startTime || null,
                 endTime: endTime || null,
-                sortOrder: targetActs.length,
                 note: updatedAct.description || null,
               }),
             });
-            if (createdItem?.id) updatedAct.id = String(createdItem.id);
           }
-        } catch (err) {
-          console.warn('Move itinerary item sync fallback:', err);
+        } catch (err: any) {
+          const msg = err?.message || 'Không thể cập nhật ngày điểm dừng. Vui lòng thử lại.';
+          setEditStopDateError(msg);
+          showToast(`❌ ${msg}`);
+          return;
         }
       }
 
@@ -2090,17 +2167,17 @@ export default function TripDetailPage() {
           (a) => a.id !== editingStop.activity.id
         );
       }
-      const targetIdx = currentDays.findIndex((d) => d.dayNumber === editStopTargetDay);
+      const targetIdx = currentDays.findIndex((d) => d.dayNumber === effectiveEditDay);
       if (targetIdx >= 0) {
         if (targetDayId) currentDays[targetIdx].id = targetDayId;
         currentDays[targetIdx].activities.push(updatedAct);
       } else {
-        const dayMeta = getTripDayMeta(trip.startDate, trip.endDate, editStopTargetDay);
+        const dayMeta = getTripDayMeta(trip.startDate, trip.endDate, effectiveEditDay);
         currentDays.push({
           ...(targetDayId ? { id: targetDayId } : {}),
-          dayNumber: editStopTargetDay,
-          title: `Ngày ${editStopTargetDay} — Lộ trình tự do`,
-          dateStr: dayMeta.fullDateStr || `Ngày ${editStopTargetDay}`,
+          dayNumber: effectiveEditDay,
+          title: `Ngày ${effectiveEditDay} — Lộ trình tự do`,
+          dateStr: dayMeta.fullDateStr || `Ngày ${effectiveEditDay}`,
           activities: [updatedAct],
         });
         currentDays.sort((a, b) => a.dayNumber - b.dayNumber);
@@ -2112,17 +2189,21 @@ export default function TripDetailPage() {
           await apiRequest(`/itinerary/items/${editingStop.activity.id}`, {
             method: 'PATCH',
             body: JSON.stringify({
+              stopDate: editStopDateIso,
               customStopName: updatedAct.title,
               startTime: startTime || null,
               endTime: endTime || null,
               note: updatedAct.description || null,
             }),
           });
-        } catch (err) {
-          console.warn('Patch itinerary item sync fallback:', err);
+        } catch (err: any) {
+          const msg = err?.message || 'Không thể cập nhật điểm dừng. Vui lòng thử lại.';
+          setEditStopDateError(msg);
+          showToast(`❌ ${msg}`);
+          return;
         }
       }
-      const dayIdx = currentDays.findIndex((d) => d.dayNumber === editStopTargetDay);
+      const dayIdx = currentDays.findIndex((d) => d.dayNumber === effectiveEditDay);
       if (dayIdx >= 0) {
         currentDays[dayIdx].activities = currentDays[dayIdx].activities.map((a) =>
           a.id === editingStop.activity.id ? updatedAct : a
@@ -5114,17 +5195,23 @@ export default function TripDetailPage() {
 
               <div>
                 <label style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>
-                  Ngày lịch trình (dd/mm/yyyy) — V-01 Chặn ngoài khoảng
+                  Ngày lịch trình {tripDateBounds.minVi && tripDateBounds.maxVi ? `(${tripDateBounds.minVi} – ${tripDateBounds.maxVi})` : ''}
                 </label>
                 <input
-                  type="text"
-                  placeholder="dd/mm/yyyy (ví dụ: 24/11/2026)"
-                  value={newStopCustomDate}
+                  type="date"
+                  min={tripDateBounds.minIso || undefined}
+                  max={tripDateBounds.maxIso || undefined}
+                  value={toIsoDateInput(newStopCustomDate)}
                   onChange={(e) => {
-                    const val = e.target.value;
-                    setNewStopCustomDate(val);
-                    const res = validateDateAgainstTrip(val, trip?.startDate, trip?.endDate);
+                    const isoVal = e.target.value;
+                    const viVal = toViDateString(isoVal);
+                    setNewStopCustomDate(viVal || isoVal);
+                    const res = validateDateAgainstTrip(viVal || isoVal, trip?.startDate, trip?.endDate);
                     setAddStopDateError(res.isValid ? null : res.error || null);
+                    const matchedDay = resolveDayNumberFromDate(viVal || isoVal, trip?.startDate, trip?.endDate);
+                    if (matchedDay !== null) {
+                      setNewStopDay(matchedDay);
+                    }
                   }}
                   style={{
                     width: '100%',
@@ -5416,17 +5503,23 @@ export default function TripDetailPage() {
 
               <div>
                 <label style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>
-                  Ngày lịch trình (dd/mm/yyyy) — V-01 Chặn ngoài khoảng
+                  Ngày lịch trình {tripDateBounds.minVi && tripDateBounds.maxVi ? `(${tripDateBounds.minVi} – ${tripDateBounds.maxVi})` : ''}
                 </label>
                 <input
-                  type="text"
-                  placeholder="dd/mm/yyyy (ví dụ: 24/11/2026)"
-                  value={editStopCustomDate}
+                  type="date"
+                  min={tripDateBounds.minIso || undefined}
+                  max={tripDateBounds.maxIso || undefined}
+                  value={toIsoDateInput(editStopCustomDate)}
                   onChange={(e) => {
-                    const val = e.target.value;
-                    setEditStopCustomDate(val);
-                    const res = validateDateAgainstTrip(val, trip?.startDate, trip?.endDate);
+                    const isoVal = e.target.value;
+                    const viVal = toViDateString(isoVal);
+                    setEditStopCustomDate(viVal || isoVal);
+                    const res = validateDateAgainstTrip(viVal || isoVal, trip?.startDate, trip?.endDate);
                     setEditStopDateError(res.isValid ? null : res.error || null);
+                    const matchedDay = resolveDayNumberFromDate(viVal || isoVal, trip?.startDate, trip?.endDate);
+                    if (matchedDay !== null) {
+                      setEditStopTargetDay(matchedDay);
+                    }
                   }}
                   style={{
                     width: '100%',

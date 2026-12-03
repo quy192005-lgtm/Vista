@@ -12,6 +12,9 @@ import com.vista.trip.domain.TripEntity;
 import com.vista.trip.domain.TripRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -57,36 +60,23 @@ public class ItineraryService {
     this(dayRepository, itemRepository, tripAccessService, tripRepository, null, null, null);
   }
 
+  private static final DateTimeFormatter VI_DATE_FORMAT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
   // -- Itinerary Days ----------------------------------------------------
 
   public ItineraryDayResponse createDay(
       UUID tripId, UUID userId, CreateItineraryDayRequest request) {
     tripAccessService.requireMember(tripId, userId);
 
+    if (request.getTripDate() != null && tripRepository != null) {
+      tripRepository
+          .findById(tripId)
+          .ifPresent(trip -> validateDateWithinTrip(trip, request.getTripDate()));
+    }
+
     if (dayRepository.existsByTripIdAndDayNumber(tripId, request.getDayNumber())) {
       throw new ConflictException(
           "Ngày số " + request.getDayNumber() + " đã tồn tại trong lịch trình chuyến đi");
-    }
-
-    if (request.getTripDate() != null) {
-      tripRepository
-          .findById(tripId)
-          .ifPresent(
-              trip -> {
-                if ((trip.getStartDate() != null
-                        && request.getTripDate().isBefore(trip.getStartDate()))
-                    || (trip.getEndDate() != null
-                        && request.getTripDate().isAfter(trip.getEndDate()))) {
-                  throw new IllegalArgumentException(
-                      "Ngày "
-                          + request.getTripDate()
-                          + " nằm ngoài khoảng chuyến đi ("
-                          + trip.getStartDate()
-                          + " – "
-                          + trip.getEndDate()
-                          + ")");
-                }
-              });
     }
 
     ItineraryDay day = new ItineraryDay(tripId, request.getDayNumber(), request.getTripDate());
@@ -112,22 +102,25 @@ public class ItineraryService {
     ItineraryDay day = findDayOrThrow(dayId);
     tripAccessService.requireMember(day.getTripId(), userId);
 
-    if (day.getTripDate() != null) {
+    if (tripRepository != null) {
       tripRepository
           .findById(day.getTripId())
           .ifPresent(
               trip -> {
-                if ((trip.getStartDate() != null && day.getTripDate().isBefore(trip.getStartDate()))
-                    || (trip.getEndDate() != null
-                        && day.getTripDate().isAfter(trip.getEndDate()))) {
-                  throw new IllegalArgumentException(
-                      "Ngày "
-                          + day.getTripDate()
-                          + " nằm ngoài khoảng chuyến đi ("
-                          + trip.getStartDate()
-                          + " – "
-                          + trip.getEndDate()
-                          + ")");
+                if (request.getStopDate() != null) {
+                  validateDateWithinTrip(trip, request.getStopDate());
+                  if (day.getTripDate() != null
+                      && !request.getStopDate().equals(day.getTripDate())) {
+                    throw new IllegalArgumentException(
+                        "Ngày của điểm dừng ("
+                            + request.getStopDate().format(VI_DATE_FORMAT)
+                            + ") không khớp với ngày lộ trình đã chọn ("
+                            + day.getTripDate().format(VI_DATE_FORMAT)
+                            + ").");
+                  }
+                }
+                if (day.getTripDate() != null) {
+                  validateDateWithinTrip(trip, day.getTripDate());
                 }
               });
     }
@@ -161,7 +154,8 @@ public class ItineraryService {
   public ItineraryItemResponse updateItem(
       UUID itemId, UUID userId, UpdateItineraryItemRequest request) {
     ItineraryItem item = findItemOrThrow(itemId);
-    tripAccessService.requireMember(item.getDay().getTripId(), userId);
+    UUID tripId = item.getDay().getTripId();
+    tripAccessService.requireMember(tripId, userId);
 
     // Optimistic concurrency check
     if (request.getExpectedUpdatedAt() != null) {
@@ -171,6 +165,48 @@ public class ItineraryService {
         throw new ConflictException(
             "Dữ liệu lịch trình đã bị cập nhật bởi người khác (xung đột phiên bản)");
       }
+    }
+
+    TripEntity trip = tripRepository != null ? tripRepository.findById(tripId).orElse(null) : null;
+    if (trip != null && request.getStopDate() != null) {
+      validateDateWithinTrip(trip, request.getStopDate());
+    }
+
+    if (request.getDayId() != null && !request.getDayId().equals(item.getDay().getId())) {
+      ItineraryDay targetDay = findDayOrThrow(request.getDayId());
+      if (!tripId.equals(targetDay.getTripId())) {
+        throw new IllegalArgumentException("Ngày lộ trình không thuộc chuyến đi hiện tại.");
+      }
+      if (trip != null && targetDay.getTripDate() != null) {
+        validateDateWithinTrip(trip, targetDay.getTripDate());
+      }
+      if (request.getStopDate() != null
+          && targetDay.getTripDate() != null
+          && !request.getStopDate().equals(targetDay.getTripDate())) {
+        throw new IllegalArgumentException(
+            "Ngày của điểm dừng ("
+                + request.getStopDate().format(VI_DATE_FORMAT)
+                + ") không khớp với ngày lộ trình đã chọn ("
+                + targetDay.getTripDate().format(VI_DATE_FORMAT)
+                + ").");
+      }
+      item.setDay(targetDay);
+    } else if (request.getStopDate() != null
+        && (item.getDay().getTripDate() == null
+            || !request.getStopDate().equals(item.getDay().getTripDate()))) {
+      ItineraryDay targetDay = findOrCreateDayForDate(tripId, trip, request.getStopDate());
+      item.setDay(targetDay);
+    }
+
+    if (trip != null && item.getDay().getTripDate() != null) {
+      validateDateWithinTrip(trip, item.getDay().getTripDate());
+    }
+
+    var effectiveStart =
+        request.getStartTime() != null ? request.getStartTime() : item.getStartTime();
+    var effectiveEnd = request.getEndTime() != null ? request.getEndTime() : item.getEndTime();
+    if (effectiveStart != null && effectiveEnd != null && !effectiveEnd.isAfter(effectiveStart)) {
+      throw new IllegalArgumentException("Giờ kết thúc phải sau giờ bắt đầu");
     }
 
     if (request.getDestinationId() != null) item.setDestinationId(request.getDestinationId());
@@ -184,7 +220,7 @@ public class ItineraryService {
 
     ItineraryItem saved = itemRepository.save(item);
     notifyTripMembers(
-        item.getDay().getTripId(),
+        tripId,
         "Lịch trình đã thay đổi",
         "Điểm dừng \"" + stopLabel(saved) + "\" đã được cập nhật",
         userId);
@@ -260,6 +296,11 @@ public class ItineraryService {
     if (!day.getTripId().equals(tripId)) {
       throw new ConflictException(
           "Ngày lịch trình " + request.getDayId() + " không thuộc chuyến đi " + tripId);
+    }
+    if (day.getTripDate() != null && tripRepository != null) {
+      tripRepository
+          .findById(tripId)
+          .ifPresent(trip -> validateDateWithinTrip(trip, day.getTripDate()));
     }
 
     if (request.getStartTime() != null
@@ -481,6 +522,39 @@ public class ItineraryService {
   }
 
   // -- Private helpers ---------------------------------------------------
+
+  private void validateDateWithinTrip(TripEntity trip, LocalDate targetDate) {
+    if (trip == null || targetDate == null) return;
+    LocalDate start = trip.getStartDate();
+    LocalDate end = trip.getEndDate();
+    boolean beforeStart = start != null && targetDate.isBefore(start);
+    boolean afterEnd = end != null && targetDate.isAfter(end);
+    if (beforeStart || afterEnd) {
+      String startStr = start != null ? start.format(VI_DATE_FORMAT) : "?";
+      String endStr = end != null ? end.format(VI_DATE_FORMAT) : "?";
+      throw new IllegalArgumentException(
+          "Ngày của điểm dừng phải nằm trong thời gian chuyến đi ("
+              + startStr
+              + " – "
+              + endStr
+              + ").");
+    }
+  }
+
+  private ItineraryDay findOrCreateDayForDate(UUID tripId, TripEntity trip, LocalDate targetDate) {
+    List<ItineraryDay> existingDays = dayRepository.findByTripIdOrderByDayNumberAsc(tripId);
+    for (ItineraryDay existing : existingDays) {
+      if (targetDate.equals(existing.getTripDate())) {
+        return existing;
+      }
+    }
+    int dayNumber =
+        (trip != null && trip.getStartDate() != null)
+            ? (int) ChronoUnit.DAYS.between(trip.getStartDate(), targetDate) + 1
+            : existingDays.size() + 1;
+    if (dayNumber < 1) dayNumber = 1;
+    return dayRepository.save(new ItineraryDay(tripId, dayNumber, targetDate));
+  }
 
   private ItineraryDay findDayOrThrow(UUID dayId) {
     return dayRepository

@@ -1,6 +1,8 @@
 package com.vista.collaboration.itinerary;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import jakarta.validation.constraints.AssertTrue;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.UUID;
 
@@ -16,6 +18,10 @@ public class CreateItineraryItemRequest {
   private LocalTime endTime;
   private Integer sortOrder = 0;
   private String note;
+
+  /** Ngày tùy chọn để backend đối chiếu với khoảng ngày chuyến đi [startDate, endDate] (V-01). */
+  @JsonAlias({"tripDate", "date"})
+  private LocalDate stopDate;
 
   public CreateItineraryItemRequest() {}
 
@@ -69,5 +75,13 @@ public class CreateItineraryItemRequest {
 
   public void setNote(String note) {
     this.note = note;
+  }
+
+  public LocalDate getStopDate() {
+    return stopDate;
+  }
+
+  public void setStopDate(LocalDate stopDate) {
+    this.stopDate = stopDate;
   }
 }

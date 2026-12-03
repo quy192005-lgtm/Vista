@@ -128,4 +128,27 @@ class ItineraryControllerTest {
         .perform(delete("/api/v1/itinerary/items/{itemId}", ITEM_ID))
         .andExpect(status().isNoContent());
   }
+
+  @Test
+  @DisplayName(
+      "V-01 POST /api/v1/itinerary/days/{dayId}/items - Ngày ngoài khoảng → HTTP 400 tiếng Việt")
+  void createItem_whenOutOfTripRange_returns400BadRequest() throws Exception {
+    CreateItineraryItemRequest request = new CreateItineraryItemRequest();
+    request.setCustomStopName("Điểm ngoài khoảng");
+    request.setStopDate(LocalDate.of(2026, 12, 9));
+
+    String viMessage =
+        "Ngày của điểm dừng phải nằm trong thời gian chuyến đi (10/12/2026 – 12/12/2026).";
+    when(itineraryService.createItem(eq(DAY_ID), eq(MEMBER_ID), any()))
+        .thenThrow(new IllegalArgumentException(viMessage));
+
+    mockMvc
+        .perform(
+            post("/api/v1/itinerary/days/{dayId}/items", DAY_ID)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.status").value(400))
+        .andExpect(jsonPath("$.detail").value(viMessage));
+  }
 }

@@ -7,12 +7,17 @@ import static org.mockito.Mockito.when;
 
 import com.vista.budget.infrastructure.ExpenseRepository;
 import com.vista.collaboration.itinerary.CreateItineraryDayRequest;
+import com.vista.collaboration.itinerary.CreateItineraryItemRequest;
+import com.vista.collaboration.itinerary.ItineraryController;
 import com.vista.collaboration.itinerary.ItineraryDay;
 import com.vista.collaboration.itinerary.ItineraryDayRepository;
 import com.vista.collaboration.itinerary.ItineraryItem;
 import com.vista.collaboration.itinerary.ItineraryItemRepository;
 import com.vista.collaboration.itinerary.ItineraryService;
 import com.vista.collaboration.itinerary.ItineraryValidationWarning;
+import com.vista.collaboration.itinerary.UpdateItineraryItemRequest;
+import com.vista.common.security.CurrentUserProvider;
+import com.vista.common.web.GlobalExceptionHandler;
 import com.vista.destination.domain.Destination;
 import com.vista.destination.repository.DestinationRepository;
 import com.vista.notification.application.NotificationService;
@@ -32,8 +37,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 /**
  * W4-TV3-04 & W5-TV3-01: Test validate lịch trình nâng cao. Kiểm tra: ngày ngoài khoảng trip, trùng
@@ -408,7 +419,8 @@ class ItineraryValidationTest {
 
     assertThatThrownBy(() -> itineraryService.createDay(TRIP_ID, USER_ID, request))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("nằm ngoài khoảng chuyến đi");
+        .hasMessage(
+            "Ngày của điểm dừng phải nằm trong thời gian chuyến đi (10/11/2026 – 12/11/2026).");
   }
 
   @Test
@@ -420,7 +432,88 @@ class ItineraryValidationTest {
 
     assertThatThrownBy(() -> itineraryService.createDay(TRIP_ID, USER_ID, request))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("nằm ngoài khoảng chuyến đi");
+        .hasMessage(
+            "Ngày của điểm dừng phải nằm trong thời gian chuyến đi (10/11/2026 – 12/11/2026).");
+  }
+
+  @Test
+  @DisplayName(
+      "V-01 createItem: stopDate ngoài khoảng chuyến đi → ném IllegalArgumentException 400")
+  void createItem_stopDateOutOfTripRange_throwsException() {
+    UUID dayId = UUID.randomUUID();
+    ItineraryDay day = makeDay(dayId, 1, LocalDate.of(2026, 11, 10));
+    CreateItineraryItemRequest reqBefore = new CreateItineraryItemRequest();
+    reqBefore.setCustomStopName("Điểm trước chuyến đi");
+    reqBefore.setStopDate(LocalDate.of(2026, 11, 9));
+
+    when(dayRepository.findById(dayId)).thenReturn(Optional.of(day));
+    when(tripRepository.findById(TRIP_ID)).thenReturn(Optional.of(trip));
+
+    assertThatThrownBy(() -> itineraryService.createItem(dayId, USER_ID, reqBefore))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Ngày của điểm dừng phải nằm trong thời gian chuyến đi (10/11/2026 – 12/11/2026).");
+  }
+
+  @Test
+  @DisplayName(
+      "V-01 updateItem: đổi stopDate ra ngoài khoảng chuyến đi → ném IllegalArgumentException 400")
+  void updateItem_stopDateOutOfTripRange_throwsException() {
+    UUID dayId = UUID.randomUUID();
+    UUID itemId = UUID.randomUUID();
+    ItineraryDay day = makeDay(dayId, 1, LocalDate.of(2026, 11, 10));
+    ItineraryItem item =
+        makeItem(itemId, day, "Điểm hợp lệ", LocalTime.of(8, 0), LocalTime.of(10, 0));
+    UpdateItineraryItemRequest reqAfter = new UpdateItineraryItemRequest();
+    reqAfter.setStopDate(LocalDate.of(2026, 11, 13));
+
+    when(itemRepository.findById(itemId)).thenReturn(Optional.of(item));
+    when(tripRepository.findById(TRIP_ID)).thenReturn(Optional.of(trip));
+
+    assertThatThrownBy(() -> itineraryService.updateItem(itemId, USER_ID, reqAfter))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Ngày của điểm dừng phải nằm trong thời gian chuyến đi (10/11/2026 – 12/11/2026).");
+  }
+
+  @Test
+  @DisplayName(
+      "V-01 createItem: thêm vào ngày trong khoảng và 2 ngày biên (10/11, 11/11, 12/11) → thành công")
+  void createItem_boundaryAndMiddleDates_succeeds() {
+    UUID dayStartId = UUID.randomUUID();
+    UUID dayMidId = UUID.randomUUID();
+    UUID dayEndId = UUID.randomUUID();
+    ItineraryDay dayStart = makeDay(dayStartId, 1, LocalDate.of(2026, 11, 10));
+    ItineraryDay dayMid = makeDay(dayMidId, 2, LocalDate.of(2026, 11, 11));
+    ItineraryDay dayEnd = makeDay(dayEndId, 3, LocalDate.of(2026, 11, 12));
+
+    when(tripRepository.findById(TRIP_ID)).thenReturn(Optional.of(trip));
+    when(dayRepository.findById(dayStartId)).thenReturn(Optional.of(dayStart));
+    when(dayRepository.findById(dayMidId)).thenReturn(Optional.of(dayMid));
+    when(dayRepository.findById(dayEndId)).thenReturn(Optional.of(dayEnd));
+    when(itemRepository.save(any(ItineraryItem.class)))
+        .thenAnswer(
+            inv -> {
+              ItineraryItem saved = inv.getArgument(0, ItineraryItem.class);
+              ReflectionTestUtils.setField(saved, "id", UUID.randomUUID());
+              ReflectionTestUtils.setField(saved, "updatedAt", Instant.now());
+              return saved;
+            });
+
+    CreateItineraryItemRequest reqStart = new CreateItineraryItemRequest();
+    reqStart.setCustomStopName("Biên đầu");
+    reqStart.setStopDate(LocalDate.of(2026, 11, 10));
+    assertThat(itineraryService.createItem(dayStartId, USER_ID, reqStart)).isNotNull();
+
+    CreateItineraryItemRequest reqMid = new CreateItineraryItemRequest();
+    reqMid.setCustomStopName("Giữa chuyến");
+    reqMid.setStopDate(LocalDate.of(2026, 11, 11));
+    assertThat(itineraryService.createItem(dayMidId, USER_ID, reqMid)).isNotNull();
+
+    CreateItineraryItemRequest reqEnd = new CreateItineraryItemRequest();
+    reqEnd.setCustomStopName("Biên cuối");
+    reqEnd.setStopDate(LocalDate.of(2026, 11, 12));
+    assertThat(itineraryService.createItem(dayEndId, USER_ID, reqEnd)).isNotNull();
   }
 
   @Test
@@ -485,5 +578,100 @@ class ItineraryValidationTest {
         itineraryService.validateItinerary(TRIP_ID, USER_ID);
 
     assertThat(warnings).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "V-01 Mục 3: Kiểm tra 5 case qua HTTP Controller + Service trên chuyến test 10/12 – 12/12/2026")
+  void v01_fiveCases_httpControllerAndServiceEndToEnd() throws Exception {
+    UUID decTripId = UUID.randomUUID();
+    TripEntity decTrip =
+        new TripEntity(
+            USER_ID, "Chuyến Test V-01", LocalDate.of(2026, 12, 10), LocalDate.of(2026, 12, 12));
+    ReflectionTestUtils.setField(decTrip, "id", decTripId);
+
+    UUID d10Id = UUID.randomUUID();
+    UUID d11Id = UUID.randomUUID();
+    UUID d12Id = UUID.randomUUID();
+    ItineraryDay d10 = new ItineraryDay(decTripId, 1, LocalDate.of(2026, 12, 10));
+    ItineraryDay d11 = new ItineraryDay(decTripId, 2, LocalDate.of(2026, 12, 11));
+    ItineraryDay d12 = new ItineraryDay(decTripId, 3, LocalDate.of(2026, 12, 12));
+    ReflectionTestUtils.setField(d10, "id", d10Id);
+    ReflectionTestUtils.setField(d11, "id", d11Id);
+    ReflectionTestUtils.setField(d12, "id", d12Id);
+
+    UUID validItemId = UUID.randomUUID();
+    ItineraryItem existingItem =
+        makeItem(validItemId, d11, "Điểm ban đầu", LocalTime.of(9, 0), LocalTime.of(11, 0));
+
+    CurrentUserProvider userProvider = Mockito.mock(CurrentUserProvider.class);
+    when(userProvider.getCurrentUserId()).thenReturn(USER_ID);
+    when(tripRepository.findById(decTripId)).thenReturn(Optional.of(decTrip));
+    when(dayRepository.findById(d10Id)).thenReturn(Optional.of(d10));
+    when(dayRepository.findById(d11Id)).thenReturn(Optional.of(d11));
+    when(dayRepository.findById(d12Id)).thenReturn(Optional.of(d12));
+    when(itemRepository.findById(validItemId)).thenReturn(Optional.of(existingItem));
+    when(itemRepository.save(any(ItineraryItem.class)))
+        .thenAnswer(
+            inv -> {
+              ItineraryItem saved = inv.getArgument(0, ItineraryItem.class);
+              if (saved.getId() == null) {
+                ReflectionTestUtils.setField(saved, "id", UUID.randomUUID());
+              }
+              ReflectionTestUtils.setField(saved, "updatedAt", Instant.now());
+              return saved;
+            });
+
+    MockMvc mvc =
+        MockMvcBuilders.standaloneSetup(new ItineraryController(itineraryService, userProvider))
+            .setControllerAdvice(new GlobalExceptionHandler())
+            .build();
+
+    String expected400Msg =
+        "Ngày của điểm dừng phải nằm trong thời gian chuyến đi (10/12/2026 – 12/12/2026).";
+
+    // Case 1: Thêm điểm dừng vào ngày 11/12 (trong khoảng) -> 201 Created
+    mvc.perform(
+            MockMvcRequestBuilders.post("/api/v1/itinerary/days/{dayId}/items", d11Id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"customStopName\":\"Case 1: 11/12\",\"stopDate\":\"2026-12-11\"}"))
+        .andExpect(MockMvcResultMatchers.status().isCreated());
+
+    // Case 2: Thêm điểm dừng với ngày 09/12 (trước ngày bắt đầu) -> 400 + message tiếng Việt
+    mvc.perform(
+            MockMvcRequestBuilders.post("/api/v1/itinerary/days/{dayId}/items", d10Id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"customStopName\":\"Case 2: 09/12\",\"stopDate\":\"2026-12-09\"}"))
+        .andExpect(MockMvcResultMatchers.status().isBadRequest())
+        .andExpect(MockMvcResultMatchers.jsonPath("$.detail").value(expected400Msg));
+
+    // Case 3: Thêm điểm dừng với ngày 13/12 (sau ngày kết thúc) -> 400 + message tiếng Việt
+    mvc.perform(
+            MockMvcRequestBuilders.post("/api/v1/itinerary/days/{dayId}/items", d12Id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"customStopName\":\"Case 3: 13/12\",\"stopDate\":\"2026-12-13\"}"))
+        .andExpect(MockMvcResultMatchers.status().isBadRequest())
+        .andExpect(MockMvcResultMatchers.jsonPath("$.detail").value(expected400Msg));
+
+    // Case 4: Sửa điểm dừng hợp lệ, đổi ngày ra 13/12 -> 400 + message tiếng Việt
+    mvc.perform(
+            MockMvcRequestBuilders.patch("/api/v1/itinerary/items/{itemId}", validItemId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"stopDate\":\"2026-12-13\"}"))
+        .andExpect(MockMvcResultMatchers.status().isBadRequest())
+        .andExpect(MockMvcResultMatchers.jsonPath("$.detail").value(expected400Msg));
+
+    // Case 5: Thêm điểm dừng đúng 2 ngày biên 10/12 và 12/12 -> 201 Created
+    mvc.perform(
+            MockMvcRequestBuilders.post("/api/v1/itinerary/days/{dayId}/items", d10Id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"customStopName\":\"Case 5a: 10/12\",\"stopDate\":\"2026-12-10\"}"))
+        .andExpect(MockMvcResultMatchers.status().isCreated());
+
+    mvc.perform(
+            MockMvcRequestBuilders.post("/api/v1/itinerary/days/{dayId}/items", d12Id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"customStopName\":\"Case 5b: 12/12\",\"stopDate\":\"2026-12-12\"}"))
+        .andExpect(MockMvcResultMatchers.status().isCreated());
   }
 }
