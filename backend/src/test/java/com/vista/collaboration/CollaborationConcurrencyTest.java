@@ -28,9 +28,11 @@ import com.vista.notification.application.NotificationService;
 import com.vista.trip.application.TripAccessService;
 import com.vista.trip.domain.TripEntity;
 import com.vista.trip.domain.TripRepository;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -79,6 +81,8 @@ class CollaborationConcurrencyTest {
             notificationService,
             null,
             null);
+    itineraryService.setClock(
+        Clock.fixed(Instant.parse("2026-11-09T00:00:00Z"), ZoneId.of("Asia/Ho_Chi_Minh")));
     invitationService =
         new InvitationService(
             invitationRepository,

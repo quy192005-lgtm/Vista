@@ -16,6 +16,7 @@ import com.vista.collaboration.exception.ConflictException;
 import com.vista.collaboration.itinerary.CreateItineraryDayRequest;
 import com.vista.collaboration.itinerary.CreateItineraryItemRequest;
 import com.vista.collaboration.itinerary.ItineraryController;
+import com.vista.collaboration.itinerary.ItineraryItemResponse;
 import com.vista.collaboration.itinerary.ItineraryService;
 import com.vista.collaboration.itinerary.UpdateItineraryItemRequest;
 import com.vista.common.security.CurrentUserProvider;
@@ -86,7 +87,7 @@ class ItineraryControllerTest {
     request.setSortOrder(1);
     request.setNote("Tự do chụp ảnh");
 
-    when(itineraryService.createItem(eq(DAY_ID), eq(NON_MEMBER_ID), any()))
+    when(itineraryService.createItemWithStatus(eq(DAY_ID), eq(NON_MEMBER_ID), any()))
         .thenThrow(new AccessDeniedException("Bạn không phải thành viên của chuyến đi này"));
 
     mockMvc
@@ -139,7 +140,7 @@ class ItineraryControllerTest {
 
     String viMessage =
         "Ngày của điểm dừng phải nằm trong thời gian chuyến đi (10/12/2026 – 12/12/2026).";
-    when(itineraryService.createItem(eq(DAY_ID), eq(MEMBER_ID), any()))
+    when(itineraryService.createItemWithStatus(eq(DAY_ID), eq(MEMBER_ID), any()))
         .thenThrow(new IllegalArgumentException(viMessage));
 
     mockMvc
@@ -150,5 +151,61 @@ class ItineraryControllerTest {
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.status").value(400))
         .andExpect(jsonPath("$.detail").value(viMessage));
+  }
+
+  @Test
+  @DisplayName(
+      "Lỗi 1 POST /api/v1/itinerary/days/{dayId}/items - Ngày đã qua → HTTP 400 tiếng Việt")
+  void createItem_whenPastDate_returns400BadRequest() throws Exception {
+    CreateItineraryItemRequest request = new CreateItineraryItemRequest();
+    request.setCustomStopName("Điểm ngày quá khứ");
+    request.setStopDate(LocalDate.of(2026, 12, 8));
+
+    String pastMsg = "Không thể thêm điểm dừng vào ngày đã qua";
+    when(itineraryService.createItemWithStatus(eq(DAY_ID), eq(MEMBER_ID), any()))
+        .thenThrow(new IllegalArgumentException(pastMsg));
+
+    mockMvc
+        .perform(
+            post("/api/v1/itinerary/days/{dayId}/items", DAY_ID)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.status").value(400))
+        .andExpect(jsonPath("$.detail").value(pastMsg));
+  }
+
+  @Test
+  @DisplayName(
+      "Lỗi 2 POST /api/v1/itinerary/days/{dayId}/items - Trùng tên trong 10s → HTTP 200 trả bản đã có")
+  void createItem_whenDeduplicatedWithin10s_returns200Ok() throws Exception {
+    CreateItineraryItemRequest request = new CreateItineraryItemRequest();
+    request.setCustomStopName("Vịnh Hạ Long");
+
+    ItineraryItemResponse existing =
+        new ItineraryItemResponse(
+            ITEM_ID,
+            DAY_ID,
+            null,
+            "Vịnh Hạ Long",
+            null,
+            null,
+            0,
+            null,
+            "MANUAL",
+            MEMBER_ID,
+            Instant.now(),
+            0L);
+    when(itineraryService.createItemWithStatus(eq(DAY_ID), eq(MEMBER_ID), any()))
+        .thenReturn(new ItineraryService.CreateItemResult(existing, true));
+
+    mockMvc
+        .perform(
+            post("/api/v1/itinerary/days/{dayId}/items", DAY_ID)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.id").value(ITEM_ID.toString()))
+        .andExpect(jsonPath("$.customStopName").value("Vịnh Hạ Long"));
   }
 }

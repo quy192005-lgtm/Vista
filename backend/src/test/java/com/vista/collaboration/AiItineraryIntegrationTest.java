@@ -17,9 +17,11 @@ import com.vista.collaboration.itinerary.ItineraryItemResponse;
 import com.vista.collaboration.itinerary.ItineraryService;
 import com.vista.notification.application.NotificationService;
 import com.vista.trip.application.TripAccessService;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,6 +56,8 @@ class AiItineraryIntegrationTest {
 
   @BeforeEach
   void setUp() {
+    itineraryService.setClock(
+        Clock.fixed(Instant.parse("2026-11-09T00:00:00Z"), ZoneId.of("Asia/Ho_Chi_Minh")));
     day = new ItineraryDay(TRIP_ID, 1, LocalDate.of(2026, 11, 10));
     ReflectionTestUtils.setField(day, "id", DAY_ID);
   }

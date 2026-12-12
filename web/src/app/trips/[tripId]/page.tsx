@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import { apiRequest } from '@/lib/api';
@@ -23,6 +23,8 @@ import {
   TripStatusResult,
   parseDateParts,
   isValidCalendarDate,
+  getTodayVietnamIso,
+  isPastVietnamDate,
 } from '@/utils/tripDateUtils';
 import {
   ArrowLeft,
@@ -1103,6 +1105,8 @@ export default function TripDetailPage() {
   const [newStopCustomDate, setNewStopCustomDate] = useState('');
   const [addStopDateError, setAddStopDateError] = useState<string | null>(null);
   const [addStopTimeError, setAddStopTimeError] = useState<string | null>(null);
+  const [isSavingNewStop, setIsSavingNewStop] = useState(false);
+  const savingNewStopRef = useRef(false);
 
   // Edit stop modal (Bước 3, Bước 6, V-01)
   const [editingStop, setEditingStop] = useState<{
@@ -1119,6 +1123,8 @@ export default function TripDetailPage() {
   const [editStopCustomDate, setEditStopCustomDate] = useState('');
   const [editStopDateError, setEditStopDateError] = useState<string | null>(null);
   const [editStopTimeError, setEditStopTimeError] = useState<string | null>(null);
+  const [isSavingEditStop, setIsSavingEditStop] = useState(false);
+  const savingEditStopRef = useRef(false);
 
   // Overlap warning confirmation dialog (V-02: Bước 10, 11)
   const [overlapWarningDialog, setOverlapWarningDialog] = useState<{
@@ -1608,6 +1614,10 @@ export default function TripDetailPage() {
   // Reorder activities (W-01)
   const handleReorderActivity = async (dayNum: number, actIdx: number, direction: 'UP' | 'DOWN') => {
     if (!trip || !trip.itineraryDays) return;
+    if (isDayNumberPast(dayNum)) {
+      showToast('❌ Không thể thay đổi thứ tự điểm dừng của ngày đã qua');
+      return;
+    }
     const days = [...trip.itineraryDays];
     const dayIndex = days.findIndex((d) => d.dayNumber === dayNum);
     if (dayIndex < 0) return;
@@ -1673,22 +1683,43 @@ export default function TripDetailPage() {
     return `${String(parts.day).padStart(2, '0')}/${String(parts.month).padStart(2, '0')}/${year}`;
   };
 
+  const todayVietnamIso = useMemo(
+    () => getTodayVietnamIso(new Date(currentDateTick)),
+    [currentDateTick]
+  );
+
   const tripDateBounds = useMemo(() => {
     const parsed = validateAndParseTripDates(trip?.startDate, trip?.endDate);
     if (!parsed.isValid || !parsed.startDate || !parsed.endDate) {
-      return { minIso: '', maxIso: '', minVi: '', maxVi: '' };
+      return { minIso: '', maxIso: '', selectableMinIso: todayVietnamIso, minVi: '', maxVi: '' };
     }
     const fmtIso = (d: Date) =>
       `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const fmtVi = (d: Date) =>
       `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+    const minIso = fmtIso(parsed.startDate);
+    const maxIso = fmtIso(parsed.endDate);
+    const selectableMinIso = minIso && minIso > todayVietnamIso ? minIso : todayVietnamIso;
     return {
-      minIso: fmtIso(parsed.startDate),
-      maxIso: fmtIso(parsed.endDate),
+      minIso,
+      maxIso,
+      selectableMinIso,
       minVi: fmtVi(parsed.startDate),
       maxVi: fmtVi(parsed.endDate),
     };
-  }, [trip?.startDate, trip?.endDate]);
+  }, [trip?.startDate, trip?.endDate, todayVietnamIso]);
+
+  const isDayNumberPast = (dayNum: number): boolean => {
+    const meta = getTripDayMeta(trip?.startDate, trip?.endDate, dayNum);
+    const existingPlan = (trip?.itineraryDays || []).find((d) => d.dayNumber === dayNum);
+    const effectiveDateStr = meta.fullDateStr || existingPlan?.dateStr;
+    const tripBounds = validateAndParseTripDates(trip?.startDate, trip?.endDate);
+    return isPastVietnamDate(
+      effectiveDateStr,
+      new Date(currentDateTick),
+      tripBounds.startDate?.getFullYear()
+    );
+  };
 
   const resolveDayNumberFromDate = (dateStr: string, tripStart?: string, tripEnd?: string): number | null => {
     const parts = parseDateParts(dateStr);
@@ -1740,6 +1771,12 @@ export default function TripDetailPage() {
         error: `Ngày của điểm dừng phải nằm trong thời gian chuyến đi (${fmt(tripBounds.startDate)} – ${fmt(tripBounds.endDate)}).`,
       };
     }
+    if (isPastVietnamDate(dateStr, new Date(currentDateTick), year)) {
+      return {
+        isValid: false,
+        error: 'Không thể thêm điểm dừng vào ngày đã qua',
+      };
+    }
     return { isValid: true };
   };
 
@@ -1782,8 +1819,18 @@ export default function TripDetailPage() {
 
   // Open Add Stop modal
   const handleOpenAddStopModal = (dayNum: number) => {
-    setNewStopDay(dayNum);
-    const dayMeta = getTripDayMeta(trip?.startDate, trip?.endDate, dayNum);
+    let targetDayNum = dayNum;
+    if (isDayNumberPast(targetDayNum)) {
+      const nextEditable = displayCalendarDays.find((d) => !d.isPastDay);
+      if (selectedDayNumber === 'all' && nextEditable) {
+        targetDayNum = nextEditable.dayNumber;
+      } else {
+        showToast('❌ Không thể thêm điểm dừng vào ngày đã qua');
+        return;
+      }
+    }
+    setNewStopDay(targetDayNum);
+    const dayMeta = getTripDayMeta(trip?.startDate, trip?.endDate, targetDayNum);
     setNewStopCustomDate(dayMeta.fullDateStr || '');
     setNewStopImage('');
     setAddStopDateError(null);
@@ -1793,6 +1840,10 @@ export default function TripDetailPage() {
 
   // Open Edit Stop modal (Bước 3, Bước 6)
   const handleOpenEditModal = (dayNum: number, act: ActivityItem) => {
+    if (isDayNumberPast(dayNum)) {
+      showToast('❌ Không thể sửa điểm dừng của ngày đã qua');
+      return;
+    }
     setEditingStop({ dayNumber: dayNum, activity: act });
     setEditStopTitle(act.title);
     setEditStopLocation(act.location || '');
@@ -1811,6 +1862,10 @@ export default function TripDetailPage() {
   // Delete activity (mở modal xác nhận + gọi DELETE lên Spring Boot backend để F5 không bị hồi lại)
   const handleDeleteActivity = (dayNum: number, actId: string, actTitle?: string) => {
     if (!trip || !trip.itineraryDays) return;
+    if (isDayNumberPast(dayNum)) {
+      showToast('❌ Không thể xóa điểm dừng của ngày đã qua');
+      return;
+    }
     setDeleteActivityTarget({ dayNumber: dayNum, actId, actTitle });
   };
 
@@ -1885,11 +1940,11 @@ export default function TripDetailPage() {
     }
   };
 
-  // Add activity (V-01 validation, V-02 time overlap warning, Backend + F5 persistence)
+  // Add activity (V-01 validation, V-02 time overlap warning, Lỗi 1 past date guard, Lỗi 2 anti-duplicate, Backend + F5 persistence)
   const handleSaveNewActivity = async (confirmedOverlap = false) => {
-    if (!newStopTitle.trim() || !trip) return;
+    if (savingNewStopRef.current || !newStopTitle.trim() || !trip) return;
 
-    // 1. Date bounds check (V-01 - không cho bỏ trống hoặc chọn ngoài khoảng)
+    // 1. Date bounds & past-date check (V-01 & Lỗi 1)
     const dateCheck = validateDateAgainstTrip(newStopCustomDate, trip.startDate, trip.endDate);
     if (!dateCheck.isValid) {
       const msg = dateCheck.error || 'Ngày của điểm dừng phải nằm trong thời gian chuyến đi.';
@@ -1948,95 +2003,104 @@ export default function TripDetailPage() {
       }
     }
 
-    const isUuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    let resolvedDayId = targetDayIdx >= 0 ? currentDays[targetDayIdx].id : undefined;
-    const stopDateIso = toIsoDateInput(newStopCustomDate) || toIsoDateOffset(trip.startDate, effectiveNewDay - 1);
+    savingNewStopRef.current = true;
+    setIsSavingNewStop(true);
+    try {
+      const isUuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      let resolvedDayId = targetDayIdx >= 0 ? currentDays[targetDayIdx].id : undefined;
+      const stopDateIso = toIsoDateInput(newStopCustomDate) || toIsoDateOffset(trip.startDate, effectiveNewDay - 1);
 
-    if (tripId && isUuidRegex.test(String(tripId))) {
-      try {
-        if (!resolvedDayId || !isUuidRegex.test(resolvedDayId)) {
-          try {
-            const createdDay = await apiRequest<any>(`/trips/${tripId}/itinerary/days`, {
-              method: 'POST',
-              body: JSON.stringify({ dayNumber: effectiveNewDay, tripDate: stopDateIso }),
-            });
-            if (createdDay?.id) resolvedDayId = String(createdDay.id);
-          } catch (dayErr: any) {
-            // Chỉ fallback tìm ngày có sẵn nếu bị 409 trùng ngày; nếu 400 (sai ngày) thì báo lỗi luôn
-            if (dayErr?.status === 409) {
-              const existingBackendDays = await apiRequest<any[]>(`/trips/${tripId}/itinerary/days`).catch(() => []);
-              const foundDay = Array.isArray(existingBackendDays)
-                ? existingBackendDays.find((d) => Number(d.dayNumber) === effectiveNewDay)
-                : null;
-              if (foundDay?.id) resolvedDayId = String(foundDay.id);
-            } else {
-              throw dayErr;
+      if (tripId && isUuidRegex.test(String(tripId))) {
+        try {
+          if (!resolvedDayId || !isUuidRegex.test(resolvedDayId)) {
+            try {
+              const createdDay = await apiRequest<any>(`/trips/${tripId}/itinerary/days`, {
+                method: 'POST',
+                body: JSON.stringify({ dayNumber: effectiveNewDay, tripDate: stopDateIso }),
+              });
+              if (createdDay?.id) resolvedDayId = String(createdDay.id);
+            } catch (dayErr: any) {
+              // Chỉ fallback tìm ngày có sẵn nếu bị 409 trùng ngày; nếu 400 (sai ngày) thì báo lỗi luôn
+              if (dayErr?.status === 409) {
+                const existingBackendDays = await apiRequest<any[]>(`/trips/${tripId}/itinerary/days`).catch(() => []);
+                const foundDay = Array.isArray(existingBackendDays)
+                  ? existingBackendDays.find((d) => Number(d.dayNumber) === effectiveNewDay)
+                  : null;
+                if (foundDay?.id) resolvedDayId = String(foundDay.id);
+              } else {
+                throw dayErr;
+              }
             }
           }
-        }
 
-        if (!resolvedDayId || !isUuidRegex.test(resolvedDayId)) {
-          throw new Error('Không xác định được ngày lộ trình hợp lệ trên máy chủ.');
-        }
+          if (!resolvedDayId || !isUuidRegex.test(resolvedDayId)) {
+            throw new Error('Không xác định được ngày lộ trình hợp lệ trên máy chủ.');
+          }
 
-        const { startTime, endTime } = parseTimeRangeForApi(newAct.timeRange);
-        const createdItem = await apiRequest<any>(`/itinerary/days/${resolvedDayId}/items`, {
-          method: 'POST',
-          body: JSON.stringify({
-            customStopName: newAct.title,
-            startTime: startTime || null,
-            endTime: endTime || null,
-            sortOrder: targetActivities.length,
-            note: newAct.description || null,
-            stopDate: stopDateIso,
-          }),
-        });
-        if (createdItem?.id) {
-          newAct.id = String(createdItem.id);
+          const { startTime, endTime } = parseTimeRangeForApi(newAct.timeRange);
+          const createdItem = await apiRequest<any>(`/itinerary/days/${resolvedDayId}/items`, {
+            method: 'POST',
+            body: JSON.stringify({
+              customStopName: newAct.title,
+              startTime: startTime || null,
+              endTime: endTime || null,
+              sortOrder: targetActivities.length,
+              note: newAct.description || null,
+              stopDate: stopDateIso,
+            }),
+          });
+          if (createdItem?.id) {
+            newAct.id = String(createdItem.id);
+          }
+        } catch (err: any) {
+          const msg = err?.message || 'Không thể lưu điểm dừng mới. Vui lòng kiểm tra lại ngày và thử lại.';
+          setAddStopDateError(msg);
+          showToast(`❌ ${msg}`);
+          return;
         }
-      } catch (err: any) {
-        const msg = err?.message || 'Không thể lưu điểm dừng mới. Vui lòng kiểm tra lại ngày và thử lại.';
-        setAddStopDateError(msg);
-        showToast(`❌ ${msg}`);
-        return;
       }
-    }
 
-    if (targetDayIdx >= 0) {
-      currentDays[targetDayIdx] = {
-        ...currentDays[targetDayIdx],
-        ...(resolvedDayId ? { id: resolvedDayId } : {}),
-        activities: [...(currentDays[targetDayIdx].activities || []), newAct],
-      };
-    } else {
-      const dayMeta = getTripDayMeta(trip.startDate, trip.endDate, effectiveNewDay);
-      currentDays.push({
-        ...(resolvedDayId ? { id: resolvedDayId } : {}),
-        dayNumber: effectiveNewDay,
-        title: `Ngày ${effectiveNewDay} — Lộ trình tự do`,
-        dateStr: dayMeta.fullDateStr || `Ngày ${effectiveNewDay}`,
-        activities: [newAct],
-      });
-      currentDays.sort((a, b) => a.dayNumber - b.dayNumber);
-    }
+      if (targetDayIdx >= 0) {
+        const existingActs = currentDays[targetDayIdx].activities || [];
+        const alreadyInList = existingActs.some((a) => a.id === newAct.id);
+        currentDays[targetDayIdx] = {
+          ...currentDays[targetDayIdx],
+          ...(resolvedDayId ? { id: resolvedDayId } : {}),
+          activities: alreadyInList ? existingActs : [...existingActs, newAct],
+        };
+      } else {
+        const dayMeta = getTripDayMeta(trip.startDate, trip.endDate, effectiveNewDay);
+        currentDays.push({
+          ...(resolvedDayId ? { id: resolvedDayId } : {}),
+          dayNumber: effectiveNewDay,
+          title: `Ngày ${effectiveNewDay} — Lộ trình tự do`,
+          dateStr: dayMeta.fullDateStr || `Ngày ${effectiveNewDay}`,
+          activities: [newAct],
+        });
+        currentDays.sort((a, b) => a.dayNumber - b.dayNumber);
+      }
 
-    const updated = { ...trip, itineraryDays: currentDays };
-    persistTrip(updated);
-    setShowAddStopModal(false);
-    setOverlapWarningDialog(null);
-    setNewStopTitle('');
-    setNewStopLocation('');
-    setNewStopImage('');
-    showToast(
-      confirmedOverlap
-        ? `⚠️ Đã lưu điểm dừng "${newAct.title}" vào Ngày ${effectiveNewDay} (có cảnh báo chồng giờ).`
-        : `🎉 Đã thêm điểm dừng mới: "${newAct.title}" vào Ngày ${effectiveNewDay}!`
-    );
+      const updated = { ...trip, itineraryDays: currentDays };
+      persistTrip(updated);
+      setShowAddStopModal(false);
+      setOverlapWarningDialog(null);
+      setNewStopTitle('');
+      setNewStopLocation('');
+      setNewStopImage('');
+      showToast(
+        confirmedOverlap
+          ? `⚠️ Đã lưu điểm dừng "${newAct.title}" vào Ngày ${effectiveNewDay} (có cảnh báo chồng giờ).`
+          : `🎉 Đã thêm điểm dừng mới: "${newAct.title}" vào Ngày ${effectiveNewDay}!`
+      );
+    } finally {
+      savingNewStopRef.current = false;
+      setIsSavingNewStop(false);
+    }
   };
 
-  // Edit activity (Bước 3: Sửa tên/giờ; Bước 6: Chuyển ngày; V-01 & V-02; Backend + F5 persistence)
+  // Edit activity (Bước 3: Sửa tên/giờ; Bước 6: Chuyển ngày; V-01 & V-02; Lỗi 1; Backend + F5 persistence)
   const handleSaveEditedActivity = async (confirmedOverlap = false) => {
-    if (!editingStop || !trip || !editStopTitle.trim()) return;
+    if (savingEditStopRef.current || !editingStop || !trip || !editStopTitle.trim()) return;
 
     // 1. Date bounds check (V-01 - không cho bỏ trống hoặc chọn ngoài khoảng)
     const dateCheck = validateDateAgainstTrip(editStopCustomDate, trip.startDate, trip.endDate);
@@ -2115,36 +2179,83 @@ export default function TripDetailPage() {
     const editStopDateIso =
       toIsoDateInput(editStopCustomDate) || toIsoDateOffset(trip.startDate, effectiveEditDay - 1);
 
-    // Step 6: Move activity between days or update in place
-    if (editingStop.dayNumber !== effectiveEditDay) {
-      let targetDayId = currentDays.find((d) => d.dayNumber === effectiveEditDay)?.id;
-      if (tripId && isUuidRegex.test(String(tripId)) && isUuidAct) {
-        try {
-          if (!targetDayId || !isUuidRegex.test(targetDayId)) {
-            try {
-              const createdDay = await apiRequest<any>(`/trips/${tripId}/itinerary/days`, {
-                method: 'POST',
-                body: JSON.stringify({ dayNumber: effectiveEditDay, tripDate: editStopDateIso }),
-              });
-              if (createdDay?.id) targetDayId = String(createdDay.id);
-            } catch (dayErr: any) {
-              if (dayErr?.status === 409) {
-                const fetchedDays = await apiRequest<any[]>(`/trips/${tripId}/itinerary/days`).catch(() => []);
-                const foundDay = Array.isArray(fetchedDays)
-                  ? fetchedDays.find((d) => Number(d.dayNumber) === effectiveEditDay)
-                  : null;
-                if (foundDay?.id) targetDayId = String(foundDay.id);
-              } else {
-                throw dayErr;
+    savingEditStopRef.current = true;
+    setIsSavingEditStop(true);
+    try {
+      // Step 6: Move activity between days or update in place
+      if (editingStop.dayNumber !== effectiveEditDay) {
+        let targetDayId = currentDays.find((d) => d.dayNumber === effectiveEditDay)?.id;
+        if (tripId && isUuidRegex.test(String(tripId)) && isUuidAct) {
+          try {
+            if (!targetDayId || !isUuidRegex.test(targetDayId)) {
+              try {
+                const createdDay = await apiRequest<any>(`/trips/${tripId}/itinerary/days`, {
+                  method: 'POST',
+                  body: JSON.stringify({ dayNumber: effectiveEditDay, tripDate: editStopDateIso }),
+                });
+                if (createdDay?.id) targetDayId = String(createdDay.id);
+              } catch (dayErr: any) {
+                if (dayErr?.status === 409) {
+                  const fetchedDays = await apiRequest<any[]>(`/trips/${tripId}/itinerary/days`).catch(() => []);
+                  const foundDay = Array.isArray(fetchedDays)
+                    ? fetchedDays.find((d) => Number(d.dayNumber) === effectiveEditDay)
+                    : null;
+                  if (foundDay?.id) targetDayId = String(foundDay.id);
+                } else {
+                  throw dayErr;
+                }
               }
             }
+            if (targetDayId && isUuidRegex.test(targetDayId)) {
+              const { startTime, endTime } = parseTimeRangeForApi(updatedAct.timeRange);
+              await apiRequest(`/itinerary/items/${editingStop.activity.id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                  dayId: targetDayId,
+                  stopDate: editStopDateIso,
+                  customStopName: updatedAct.title,
+                  startTime: startTime || null,
+                  endTime: endTime || null,
+                  note: updatedAct.description || null,
+                }),
+              });
+            }
+          } catch (err: any) {
+            const msg = err?.message || 'Không thể cập nhật ngày điểm dừng. Vui lòng thử lại.';
+            setEditStopDateError(msg);
+            showToast(`❌ ${msg}`);
+            return;
           }
-          if (targetDayId && isUuidRegex.test(targetDayId)) {
+        }
+
+        const origIdx = currentDays.findIndex((d) => d.dayNumber === editingStop.dayNumber);
+        if (origIdx >= 0) {
+          currentDays[origIdx].activities = currentDays[origIdx].activities.filter(
+            (a) => a.id !== editingStop.activity.id
+          );
+        }
+        const targetIdx = currentDays.findIndex((d) => d.dayNumber === effectiveEditDay);
+        if (targetIdx >= 0) {
+          if (targetDayId) currentDays[targetIdx].id = targetDayId;
+          currentDays[targetIdx].activities.push(updatedAct);
+        } else {
+          const dayMeta = getTripDayMeta(trip.startDate, trip.endDate, effectiveEditDay);
+          currentDays.push({
+            ...(targetDayId ? { id: targetDayId } : {}),
+            dayNumber: effectiveEditDay,
+            title: `Ngày ${effectiveEditDay} — Lộ trình tự do`,
+            dateStr: dayMeta.fullDateStr || `Ngày ${effectiveEditDay}`,
+            activities: [updatedAct],
+          });
+          currentDays.sort((a, b) => a.dayNumber - b.dayNumber);
+        }
+      } else {
+        if (isUuidAct) {
+          try {
             const { startTime, endTime } = parseTimeRangeForApi(updatedAct.timeRange);
             await apiRequest(`/itinerary/items/${editingStop.activity.id}`, {
               method: 'PATCH',
               body: JSON.stringify({
-                dayId: targetDayId,
                 stopDate: editStopDateIso,
                 customStopName: updatedAct.title,
                 startTime: startTime || null,
@@ -2152,74 +2263,34 @@ export default function TripDetailPage() {
                 note: updatedAct.description || null,
               }),
             });
+          } catch (err: any) {
+            const msg = err?.message || 'Không thể cập nhật điểm dừng. Vui lòng thử lại.';
+            setEditStopDateError(msg);
+            showToast(`❌ ${msg}`);
+            return;
           }
-        } catch (err: any) {
-          const msg = err?.message || 'Không thể cập nhật ngày điểm dừng. Vui lòng thử lại.';
-          setEditStopDateError(msg);
-          showToast(`❌ ${msg}`);
-          return;
+        }
+        const dayIdx = currentDays.findIndex((d) => d.dayNumber === effectiveEditDay);
+        if (dayIdx >= 0) {
+          currentDays[dayIdx].activities = currentDays[dayIdx].activities.map((a) =>
+            a.id === editingStop.activity.id ? updatedAct : a
+          );
         }
       }
 
-      const origIdx = currentDays.findIndex((d) => d.dayNumber === editingStop.dayNumber);
-      if (origIdx >= 0) {
-        currentDays[origIdx].activities = currentDays[origIdx].activities.filter(
-          (a) => a.id !== editingStop.activity.id
-        );
-      }
-      const targetIdx = currentDays.findIndex((d) => d.dayNumber === effectiveEditDay);
-      if (targetIdx >= 0) {
-        if (targetDayId) currentDays[targetIdx].id = targetDayId;
-        currentDays[targetIdx].activities.push(updatedAct);
-      } else {
-        const dayMeta = getTripDayMeta(trip.startDate, trip.endDate, effectiveEditDay);
-        currentDays.push({
-          ...(targetDayId ? { id: targetDayId } : {}),
-          dayNumber: effectiveEditDay,
-          title: `Ngày ${effectiveEditDay} — Lộ trình tự do`,
-          dateStr: dayMeta.fullDateStr || `Ngày ${effectiveEditDay}`,
-          activities: [updatedAct],
-        });
-        currentDays.sort((a, b) => a.dayNumber - b.dayNumber);
-      }
-    } else {
-      if (isUuidAct) {
-        try {
-          const { startTime, endTime } = parseTimeRangeForApi(updatedAct.timeRange);
-          await apiRequest(`/itinerary/items/${editingStop.activity.id}`, {
-            method: 'PATCH',
-            body: JSON.stringify({
-              stopDate: editStopDateIso,
-              customStopName: updatedAct.title,
-              startTime: startTime || null,
-              endTime: endTime || null,
-              note: updatedAct.description || null,
-            }),
-          });
-        } catch (err: any) {
-          const msg = err?.message || 'Không thể cập nhật điểm dừng. Vui lòng thử lại.';
-          setEditStopDateError(msg);
-          showToast(`❌ ${msg}`);
-          return;
-        }
-      }
-      const dayIdx = currentDays.findIndex((d) => d.dayNumber === effectiveEditDay);
-      if (dayIdx >= 0) {
-        currentDays[dayIdx].activities = currentDays[dayIdx].activities.map((a) =>
-          a.id === editingStop.activity.id ? updatedAct : a
-        );
-      }
+      const updated = { ...trip, itineraryDays: currentDays };
+      persistTrip(updated);
+      setEditingStop(null);
+      setOverlapWarningDialog(null);
+      showToast(
+        confirmedOverlap
+          ? `⚠️ Đã cập nhật điểm dừng (có đánh dấu chồng giờ).`
+          : `✓ Đã cập nhật điểm dừng "${updatedAct.title}" thành công!`
+      );
+    } finally {
+      savingEditStopRef.current = false;
+      setIsSavingEditStop(false);
     }
-
-    const updated = { ...trip, itineraryDays: currentDays };
-    persistTrip(updated);
-    setEditingStop(null);
-    setOverlapWarningDialog(null);
-    showToast(
-      confirmedOverlap
-        ? `⚠️ Đã cập nhật điểm dừng (có đánh dấu chồng giờ).`
-        : `✓ Đã cập nhật điểm dừng "${updatedAct.title}" thành công!`
-    );
   };
 
   // Optimistic Locking Simulation (W4-TV3-01)
@@ -2687,6 +2758,9 @@ export default function TripDetailPage() {
   const displayCalendarDays = useMemo(() => {
     const maxExistingDay = (trip?.itineraryDays || []).reduce((max, d) => Math.max(max, d.dayNumber), 0);
     const dayCount = Math.max(tripDurationDays, maxExistingDay, 1);
+    const tripBounds = validateAndParseTripDates(trip?.startDate, trip?.endDate);
+    const fallbackYear = tripBounds.startDate?.getFullYear();
+    const nowRef = new Date(currentDateTick);
 
     const result = [];
     for (let dayNum = 1; dayNum <= dayCount; dayNum++) {
@@ -2694,11 +2768,14 @@ export default function TripDetailPage() {
       const theme = getThemeForDay(dayNum);
       const existingPlan = (trip?.itineraryDays || []).find((d) => d.dayNumber === dayNum);
       const hasActivities = Boolean(existingPlan && existingPlan.activities && existingPlan.activities.length > 0);
+      const effectiveDateStr = meta.fullDateStr || existingPlan?.dateStr;
+      const isPastDay = isPastVietnamDate(effectiveDateStr, nowRef, fallbackYear);
 
       result.push({
         dayNumber: dayNum,
         meta,
         theme,
+        isPastDay,
         plan: existingPlan || {
           dayNumber: dayNum,
           title: `Ngày ${dayNum} — Lộ trình tự do`,
@@ -2709,7 +2786,20 @@ export default function TripDetailPage() {
       });
     }
     return result;
-  }, [trip?.startDate, trip?.endDate, trip?.itineraryDays, tripDurationDays]);
+  }, [trip?.startDate, trip?.endDate, trip?.itineraryDays, tripDurationDays, currentDateTick]);
+
+  const firstEditableDayNumber = useMemo(
+    () => displayCalendarDays.find((d) => !d.isPastDay)?.dayNumber ?? null,
+    [displayCalendarDays]
+  );
+
+  const isSelectedDayPast = useMemo(() => {
+    if (selectedDayNumber === 'all') {
+      return displayCalendarDays.length > 0 && displayCalendarDays.every((d) => d.isPastDay);
+    }
+    const found = displayCalendarDays.find((d) => d.dayNumber === selectedDayNumber);
+    return Boolean(found?.isPastDay);
+  }, [displayCalendarDays, selectedDayNumber]);
 
   // Determine which days to display in the flowchart
   const daysList = useMemo(() => {
@@ -3545,11 +3635,15 @@ export default function TripDetailPage() {
                             {monthText && <span className={styles.calendarMonth}>{monthText}</span>}
                             <span className={styles.calendarDayTitle}>
                               Ngày {calDay.dayNumber}
-                              {!calDay.hasActivities && (
+                              {calDay.isPastDay ? (
+                                <span style={{ fontSize: '10px', color: '#94A3B8', display: 'block', fontWeight: 600 }}>
+                                  (Đã qua)
+                                </span>
+                              ) : !calDay.hasActivities ? (
                                 <span style={{ fontSize: '10px', color: '#94A3B8', display: 'block', fontWeight: 500 }}>
                                   (Trống)
                                 </span>
-                              )}
+                              ) : null}
                             </span>
                           </div>
                         </button>
@@ -3569,55 +3663,109 @@ export default function TripDetailPage() {
                   </div>
 
                   {/* Flowchart Banner Info */}
-                  <div className={styles.flowchartBanner}>
-                    <div className={styles.flowchartBannerLeft}>
-                      <span className={styles.flowchartBannerTag}>
-                        {selectedDayNumber === 'all' ? 'TỔNG QUAN HÀNH TRÌNH' : `SƠ ĐỒ LỘ TRÌNH · NGÀY ${selectedDayNumber}`}
-                      </span>
-                      <h3 className={styles.flowchartBannerTitle}>{activeDayTitle}</h3>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                      <div className={styles.flowchartBannerMeta}>
-                        <span>{activeStats.actCount} điểm ghé thăm</span>
-                        <span>·</span>
-                        <span>~{activeStats.distanceKm} km lộ trình</span>
-                        <span>·</span>
-                        <span>~{activeStats.durationHours} giờ</span>
-                      </div>
+                  {(() => {
+                    const isBannerAddLocked =
+                      selectedDayNumber === 'all' ? firstEditableDayNumber === null : isSelectedDayPast;
+                    return (
+                      <div className={styles.flowchartBanner}>
+                        <div className={styles.flowchartBannerLeft}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <span className={styles.flowchartBannerTag}>
+                              {selectedDayNumber === 'all' ? 'TỔNG QUAN HÀNH TRÌNH' : `SƠ ĐỒ LỘ TRÌNH · NGÀY ${selectedDayNumber}`}
+                            </span>
+                            {isSelectedDayPast && (
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  padding: '2px 8px',
+                                  borderRadius: '999px',
+                                  background: '#F1F5F9',
+                                  border: '1px solid #CBD5E1',
+                                  color: '#64748B',
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                }}
+                              >
+                                Ngày đã qua
+                              </span>
+                            )}
+                          </div>
+                          <h3 className={styles.flowchartBannerTitle}>{activeDayTitle}</h3>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                          <div className={styles.flowchartBannerMeta}>
+                            <span>{activeStats.actCount} điểm ghé thăm</span>
+                            <span>·</span>
+                            <span>~{activeStats.distanceKm} km lộ trình</span>
+                            <span>·</span>
+                            <span>~{activeStats.durationHours} giờ</span>
+                          </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const targetDay = typeof selectedDayNumber === 'number' ? selectedDayNumber : 1;
-                          handleOpenAddStopModal(targetDay);
-                        }}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          padding: '7px 14px',
-                          background: '#0284C7',
-                          color: '#FFFFFF',
-                          border: 'none',
-                          borderRadius: '10px',
-                          fontSize: '12.5px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          boxShadow: '0 4px 10px rgba(2, 132, 199, 0.25)',
-                        }}
-                      >
-                        <span>+ Thêm điểm dừng</span>
-                      </button>
-                    </div>
-                  </div>
+                          <button
+                            type="button"
+                            disabled={isBannerAddLocked}
+                            onClick={() => {
+                              const targetDay =
+                                typeof selectedDayNumber === 'number'
+                                  ? selectedDayNumber
+                                  : (firstEditableDayNumber ?? 1);
+                              handleOpenAddStopModal(targetDay);
+                            }}
+                            title={
+                              isBannerAddLocked
+                                ? 'Không thể thêm điểm dừng vào ngày đã qua'
+                                : 'Thêm điểm dừng mới'
+                            }
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              padding: '7px 14px',
+                              background: isBannerAddLocked ? '#94A3B8' : '#0284C7',
+                              color: '#FFFFFF',
+                              border: 'none',
+                              borderRadius: '10px',
+                              fontSize: '12.5px',
+                              fontWeight: 700,
+                              cursor: isBannerAddLocked ? 'not-allowed' : 'pointer',
+                              opacity: isBannerAddLocked ? 0.6 : 1,
+                              boxShadow: isBannerAddLocked ? 'none' : '0 4px 10px rgba(2, 132, 199, 0.25)',
+                            }}
+                          >
+                            <span>+ Thêm điểm dừng</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Connected Metro Track & Stations */}
-                  {activeDayPlans.map((dayPlan) => (
+                  {activeDayPlans.map((dayPlan) => {
+                    const isPlanDayPast = isDayNumberPast(dayPlan.dayNumber);
+                    return (
                     <div key={dayPlan.dayNumber}>
                       {selectedDayNumber === 'all' && (
                         <div className={styles.daySeparator}>
                           <Calendar size={16} style={{ color: '#4F46E5' }} />
                           <span>Ngày {dayPlan.dayNumber} — {dayPlan.title}</span>
+                          {isPlanDayPast && (
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                padding: '2px 8px',
+                                borderRadius: '999px',
+                                background: '#F1F5F9',
+                                border: '1px solid #CBD5E1',
+                                color: '#64748B',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                              }}
+                            >
+                              Ngày đã qua
+                            </span>
+                          )}
                         </div>
                       )}
 
@@ -3637,35 +3785,41 @@ export default function TripDetailPage() {
                             Chưa có điểm dừng nào cho Ngày {dayPlan.dayNumber}
                           </h4>
                           <p style={{ fontSize: '13.5px', color: '#64748B', maxWidth: '440px', margin: '0 auto 18px', lineHeight: '1.5' }}>
-                            Ngày này hiện chưa có hoạt động nào được lên lịch. Bạn có thể nhấn nút bên dưới để thêm điểm dừng tham quan, ăn uống hoặc check-in đầu tiên cho ngày này!
+                            {isPlanDayPast
+                              ? 'Ngày này đã qua nên không thể thêm điểm dừng mới.'
+                              : 'Ngày này hiện chưa có hoạt động nào được lên lịch. Bạn có thể nhấn nút bên dưới để thêm điểm dừng tham quan, ăn uống hoặc check-in đầu tiên cho ngày này!'}
                           </p>
                           <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', flexWrap: 'wrap' }}>
                             <button
                               type="button"
+                              disabled={isPlanDayPast}
                               onClick={() => {
                                 handleOpenAddStopModal(dayPlan.dayNumber);
                               }}
+                              title={isPlanDayPast ? 'Không thể thêm điểm dừng vào ngày đã qua' : undefined}
                               style={{
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 gap: '8px',
                                 padding: '9px 20px',
-                                background: '#0284C7',
+                                background: isPlanDayPast ? '#94A3B8' : '#0284C7',
                                 color: '#FFFFFF',
                                 borderRadius: '10px',
                                 border: 'none',
                                 fontWeight: 700,
                                 fontSize: '13.5px',
-                                cursor: 'pointer',
-                                boxShadow: '0 4px 14px rgba(2, 132, 199, 0.25)',
+                                cursor: isPlanDayPast ? 'not-allowed' : 'pointer',
+                                opacity: isPlanDayPast ? 0.6 : 1,
+                                boxShadow: isPlanDayPast ? 'none' : '0 4px 14px rgba(2, 132, 199, 0.25)',
                               }}
                             >
                               <span>+ Thêm điểm dừng vào Ngày {dayPlan.dayNumber}</span>
                             </button>
                             <button
                               type="button"
-                              disabled={isSeedingSampleItinerary}
+                              disabled={isPlanDayPast || isSeedingSampleItinerary}
                               onClick={handleSeedSampleItinerary}
+                              title={isPlanDayPast ? 'Không thể thêm điểm dừng vào ngày đã qua' : undefined}
                               style={{
                                 display: 'inline-flex',
                                 alignItems: 'center',
@@ -3677,8 +3831,8 @@ export default function TripDetailPage() {
                                 border: '1px solid #BAE6FD',
                                 fontWeight: 700,
                                 fontSize: '13.5px',
-                                cursor: isSeedingSampleItinerary ? 'not-allowed' : 'pointer',
-                                opacity: isSeedingSampleItinerary ? 0.7 : 1,
+                                cursor: isPlanDayPast || isSeedingSampleItinerary ? 'not-allowed' : 'pointer',
+                                opacity: isPlanDayPast || isSeedingSampleItinerary ? 0.55 : 1,
                               }}
                             >
                               <Sparkles size={15} />
@@ -3806,7 +3960,7 @@ export default function TripDetailPage() {
                                     <div style={{ display: 'inline-flex', alignItems: 'center', background: '#F1F5F9', border: '1px solid #E2E8F0', borderRadius: '8px', padding: '2px', gap: '2px' }}>
                                       <button
                                         type="button"
-                                        disabled={actIdx === 0}
+                                        disabled={actIdx === 0 || isPlanDayPast}
                                         onClick={() => handleReorderActivity(dayPlan.dayNumber, actIdx, 'UP')}
                                         style={{
                                           width: '32px',
@@ -3816,21 +3970,21 @@ export default function TripDetailPage() {
                                           display: 'inline-flex',
                                           alignItems: 'center',
                                           justifyContent: 'center',
-                                          background: actIdx === 0 ? 'transparent' : '#FFFFFF',
-                                          color: actIdx === 0 ? '#CBD5E1' : '#0F172A',
+                                          background: actIdx === 0 || isPlanDayPast ? 'transparent' : '#FFFFFF',
+                                          color: actIdx === 0 || isPlanDayPast ? '#CBD5E1' : '#0F172A',
                                           border: 'none',
                                           borderRadius: '6px',
-                                          cursor: actIdx === 0 ? 'not-allowed' : 'pointer',
-                                          opacity: actIdx === 0 ? 0.35 : 1,
+                                          cursor: actIdx === 0 || isPlanDayPast ? 'not-allowed' : 'pointer',
+                                          opacity: actIdx === 0 || isPlanDayPast ? 0.35 : 1,
                                         }}
-                                        title="Lên"
+                                        title={isPlanDayPast ? 'Ngày đã qua' : 'Lên'}
                                         aria-label="Lên"
                                       >
                                         <ChevronUp size={16} />
                                       </button>
                                       <button
                                         type="button"
-                                        disabled={isLast}
+                                        disabled={isLast || isPlanDayPast}
                                         onClick={() => handleReorderActivity(dayPlan.dayNumber, actIdx, 'DOWN')}
                                         style={{
                                           width: '32px',
@@ -3840,14 +3994,14 @@ export default function TripDetailPage() {
                                           display: 'inline-flex',
                                           alignItems: 'center',
                                           justifyContent: 'center',
-                                          background: isLast ? 'transparent' : '#FFFFFF',
-                                          color: isLast ? '#CBD5E1' : '#0F172A',
+                                          background: isLast || isPlanDayPast ? 'transparent' : '#FFFFFF',
+                                          color: isLast || isPlanDayPast ? '#CBD5E1' : '#0F172A',
                                           border: 'none',
                                           borderRadius: '6px',
-                                          cursor: isLast ? 'not-allowed' : 'pointer',
-                                          opacity: isLast ? 0.35 : 1,
+                                          cursor: isLast || isPlanDayPast ? 'not-allowed' : 'pointer',
+                                          opacity: isLast || isPlanDayPast ? 0.35 : 1,
                                         }}
-                                        title="Xuống"
+                                        title={isPlanDayPast ? 'Ngày đã qua' : 'Xuống'}
                                         aria-label="Xuống"
                                       >
                                         <ChevronDown size={16} />
@@ -3857,21 +4011,27 @@ export default function TripDetailPage() {
                                     {/* Nút Sửa điểm dừng (Bước 3, Bước 6) */}
                                     <button
                                       type="button"
+                                      disabled={isPlanDayPast}
                                       onClick={() => handleOpenEditModal(dayPlan.dayNumber, act)}
                                       style={{
                                         display: 'inline-flex',
                                         alignItems: 'center',
                                         gap: '4px',
                                         padding: '6px 12px',
-                                        background: '#FEF3C7',
-                                        color: '#B45309',
-                                        border: '1px solid #FDE68A',
+                                        background: isPlanDayPast ? '#F1F5F9' : '#FEF3C7',
+                                        color: isPlanDayPast ? '#94A3B8' : '#B45309',
+                                        border: `1px solid ${isPlanDayPast ? '#E2E8F0' : '#FDE68A'}`,
                                         borderRadius: '8px',
                                         fontSize: '12px',
                                         fontWeight: 700,
-                                        cursor: 'pointer',
+                                        cursor: isPlanDayPast ? 'not-allowed' : 'pointer',
+                                        opacity: isPlanDayPast ? 0.55 : 1,
                                       }}
-                                      title="Chỉnh sửa tên, giờ hoặc chuyển sang ngày khác (F5 giữ nguyên)"
+                                      title={
+                                        isPlanDayPast
+                                          ? 'Không thể sửa điểm dừng của ngày đã qua'
+                                          : 'Chỉnh sửa tên, giờ hoặc chuyển sang ngày khác (F5 giữ nguyên)'
+                                      }
                                     >
                                       <Pencil size={14} />
                                       <span>Sửa</span>
@@ -3920,18 +4080,24 @@ export default function TripDetailPage() {
 
                                     <button
                                       type="button"
+                                      disabled={isPlanDayPast}
                                       onClick={() => handleDeleteActivity(dayPlan.dayNumber, act.id, act.title)}
                                       style={{
                                         padding: '6px 10px',
-                                        background: '#FFF1F2',
-                                        color: '#E11D48',
-                                        border: '1px solid #FECDD3',
+                                        background: isPlanDayPast ? '#F1F5F9' : '#FFF1F2',
+                                        color: isPlanDayPast ? '#94A3B8' : '#E11D48',
+                                        border: `1px solid ${isPlanDayPast ? '#E2E8F0' : '#FECDD3'}`,
                                         borderRadius: '8px',
                                         fontSize: '12px',
                                         fontWeight: 700,
-                                        cursor: 'pointer',
+                                        cursor: isPlanDayPast ? 'not-allowed' : 'pointer',
+                                        opacity: isPlanDayPast ? 0.55 : 1,
                                       }}
-                                      title="Xóa điểm dừng này khỏi lịch trình (yêu cầu xác nhận)"
+                                      title={
+                                        isPlanDayPast
+                                          ? 'Không thể xóa điểm dừng của ngày đã qua'
+                                          : 'Xóa điểm dừng này khỏi lịch trình (yêu cầu xác nhận)'
+                                      }
                                     >
                                       Xóa
                                     </button>
@@ -3960,7 +4126,8 @@ export default function TripDetailPage() {
                       </div>
                     )}
                   </div>
-                ))}
+                );
+                })}
                 </div>
               </div>
             ) : (
@@ -5161,31 +5328,34 @@ export default function TripDetailPage() {
                     <button
                       key={calDay.dayNumber}
                       type="button"
+                      disabled={calDay.isPastDay || isSavingNewStop}
                       onClick={() => {
                         setNewStopDay(calDay.dayNumber);
                         const dayMeta = getTripDayMeta(trip?.startDate, trip?.endDate, calDay.dayNumber);
                         setNewStopCustomDate(dayMeta.fullDateStr || '');
                         setAddStopDateError(null);
                       }}
+                      title={calDay.isPastDay ? 'Không thể thêm điểm dừng vào ngày đã qua' : undefined}
                       style={{
                         flex: displayCalendarDays.length <= 4 ? 1 : '0 0 calc(25% - 6px)',
                         minWidth: '70px',
                         padding: '7px 8px',
                         borderRadius: '8px',
                         border: '1px solid',
-                        borderColor: newStopDay === calDay.dayNumber ? '#0284C7' : '#CBD5E1',
-                        background: newStopDay === calDay.dayNumber ? '#E0F2FE' : '#FFFFFF',
-                        color: newStopDay === calDay.dayNumber ? '#0369A1' : '#475569',
+                        borderColor: calDay.isPastDay ? '#E2E8F0' : newStopDay === calDay.dayNumber ? '#0284C7' : '#CBD5E1',
+                        background: calDay.isPastDay ? '#F8FAFC' : newStopDay === calDay.dayNumber ? '#E0F2FE' : '#FFFFFF',
+                        color: calDay.isPastDay ? '#94A3B8' : newStopDay === calDay.dayNumber ? '#0369A1' : '#475569',
                         fontWeight: 700,
                         fontSize: '13px',
-                        cursor: 'pointer',
+                        cursor: calDay.isPastDay || isSavingNewStop ? 'not-allowed' : 'pointer',
+                        opacity: calDay.isPastDay ? 0.6 : 1,
                         textAlign: 'center',
                       }}
                     >
                       <span>Ngày {calDay.dayNumber}</span>
                       {calDay.meta.dayDate && (
                         <span style={{ display: 'block', fontSize: '10.5px', fontWeight: 500, opacity: 0.85 }}>
-                          {calDay.meta.dayDate}/{calDay.meta.monthText.replace('Tháng ', '')}
+                          {calDay.meta.dayDate}/{calDay.meta.monthText.replace('Tháng ', '')}{calDay.isPastDay ? ' · Đã qua' : ''}
                         </span>
                       )}
                     </button>
@@ -5199,7 +5369,7 @@ export default function TripDetailPage() {
                 </label>
                 <input
                   type="date"
-                  min={tripDateBounds.minIso || undefined}
+                  min={tripDateBounds.selectableMinIso || undefined}
                   max={tripDateBounds.maxIso || undefined}
                   value={toIsoDateInput(newStopCustomDate)}
                   onChange={(e) => {
@@ -5357,6 +5527,7 @@ export default function TripDetailPage() {
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', padding: '14px 24px 18px', borderTop: '1px solid #F1F5F9', flexShrink: 0, background: '#FFFFFF' }}>
               <button
                 type="button"
+                disabled={isSavingNewStop}
                 onClick={() => setShowAddStopModal(false)}
                 style={{
                   padding: '10px 18px',
@@ -5366,7 +5537,8 @@ export default function TripDetailPage() {
                   color: '#475569',
                   fontWeight: 700,
                   fontSize: '13.5px',
-                  cursor: 'pointer',
+                  cursor: isSavingNewStop ? 'not-allowed' : 'pointer',
+                  opacity: isSavingNewStop ? 0.6 : 1,
                 }}
               >
                 Hủy
@@ -5374,20 +5546,20 @@ export default function TripDetailPage() {
               <button
                 type="button"
                 onClick={() => handleSaveNewActivity(false)}
-                disabled={!newStopTitle.trim() || !!addStopDateError}
+                disabled={isSavingNewStop || !newStopTitle.trim() || !!addStopDateError}
                 style={{
                   padding: '10px 22px',
                   borderRadius: '10px',
                   border: 'none',
-                  background: !newStopTitle.trim() || !!addStopDateError ? '#94A3B8' : '#0284C7',
+                  background: isSavingNewStop || !newStopTitle.trim() || !!addStopDateError ? '#94A3B8' : '#0284C7',
                   color: '#FFFFFF',
                   fontWeight: 700,
                   fontSize: '13.5px',
-                  cursor: !newStopTitle.trim() || !!addStopDateError ? 'not-allowed' : 'pointer',
-                  boxShadow: !newStopTitle.trim() || !!addStopDateError ? 'none' : '0 4px 12px rgba(2, 132, 199, 0.3)',
+                  cursor: isSavingNewStop || !newStopTitle.trim() || !!addStopDateError ? 'not-allowed' : 'pointer',
+                  boxShadow: isSavingNewStop || !newStopTitle.trim() || !!addStopDateError ? 'none' : '0 4px 12px rgba(2, 132, 199, 0.3)',
                 }}
               >
-                Lưu vào Ngày {newStopDay}
+                {isSavingNewStop ? 'Đang lưu...' : `Lưu vào Ngày ${newStopDay}`}
               </button>
             </div>
           </div>
@@ -5469,31 +5641,34 @@ export default function TripDetailPage() {
                     <button
                       key={calDay.dayNumber}
                       type="button"
+                      disabled={calDay.isPastDay || isSavingEditStop}
                       onClick={() => {
                         setEditStopTargetDay(calDay.dayNumber);
                         const dayMeta = getTripDayMeta(trip?.startDate, trip?.endDate, calDay.dayNumber);
                         setEditStopCustomDate(dayMeta.fullDateStr || '');
                         setEditStopDateError(null);
                       }}
+                      title={calDay.isPastDay ? 'Không thể chuyển điểm dừng vào ngày đã qua' : undefined}
                       style={{
                         flex: displayCalendarDays.length <= 4 ? 1 : '0 0 calc(25% - 6px)',
                         minWidth: '70px',
                         padding: '7px 8px',
                         borderRadius: '8px',
                         border: '1px solid',
-                        borderColor: editStopTargetDay === calDay.dayNumber ? '#0284C7' : '#CBD5E1',
-                        background: editStopTargetDay === calDay.dayNumber ? '#E0F2FE' : '#FFFFFF',
-                        color: editStopTargetDay === calDay.dayNumber ? '#0369A1' : '#475569',
+                        borderColor: calDay.isPastDay ? '#E2E8F0' : editStopTargetDay === calDay.dayNumber ? '#0284C7' : '#CBD5E1',
+                        background: calDay.isPastDay ? '#F8FAFC' : editStopTargetDay === calDay.dayNumber ? '#E0F2FE' : '#FFFFFF',
+                        color: calDay.isPastDay ? '#94A3B8' : editStopTargetDay === calDay.dayNumber ? '#0369A1' : '#475569',
                         fontWeight: 700,
                         fontSize: '13px',
-                        cursor: 'pointer',
+                        cursor: calDay.isPastDay || isSavingEditStop ? 'not-allowed' : 'pointer',
+                        opacity: calDay.isPastDay ? 0.6 : 1,
                         textAlign: 'center',
                       }}
                     >
                       <span>Ngày {calDay.dayNumber}</span>
                       {calDay.meta.dayDate && (
                         <span style={{ display: 'block', fontSize: '10.5px', fontWeight: 500, opacity: 0.85 }}>
-                          {calDay.meta.dayDate}/{calDay.meta.monthText.replace('Tháng ', '')}
+                          {calDay.meta.dayDate}/{calDay.meta.monthText.replace('Tháng ', '')}{calDay.isPastDay ? ' · Đã qua' : ''}
                         </span>
                       )}
                     </button>
@@ -5507,7 +5682,7 @@ export default function TripDetailPage() {
                 </label>
                 <input
                   type="date"
-                  min={tripDateBounds.minIso || undefined}
+                  min={tripDateBounds.selectableMinIso || undefined}
                   max={tripDateBounds.maxIso || undefined}
                   value={toIsoDateInput(editStopCustomDate)}
                   onChange={(e) => {
@@ -5663,6 +5838,7 @@ export default function TripDetailPage() {
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', padding: '14px 24px 18px', borderTop: '1px solid #F1F5F9', flexShrink: 0, background: '#FFFFFF' }}>
               <button
                 type="button"
+                disabled={isSavingEditStop}
                 onClick={() => setEditingStop(null)}
                 style={{
                   padding: '10px 18px',
@@ -5672,7 +5848,8 @@ export default function TripDetailPage() {
                   color: '#475569',
                   fontWeight: 700,
                   fontSize: '13.5px',
-                  cursor: 'pointer',
+                  cursor: isSavingEditStop ? 'not-allowed' : 'pointer',
+                  opacity: isSavingEditStop ? 0.6 : 1,
                 }}
               >
                 Hủy
@@ -5680,20 +5857,20 @@ export default function TripDetailPage() {
               <button
                 type="button"
                 onClick={() => handleSaveEditedActivity(false)}
-                disabled={!editStopTitle.trim() || !!editStopDateError}
+                disabled={isSavingEditStop || !editStopTitle.trim() || !!editStopDateError}
                 style={{
                   padding: '10px 22px',
                   borderRadius: '10px',
                   border: 'none',
-                  background: !editStopTitle.trim() || !!editStopDateError ? '#94A3B8' : '#0284C7',
+                  background: isSavingEditStop || !editStopTitle.trim() || !!editStopDateError ? '#94A3B8' : '#0284C7',
                   color: '#FFFFFF',
                   fontWeight: 700,
                   fontSize: '13.5px',
-                  cursor: !editStopTitle.trim() || !!editStopDateError ? 'not-allowed' : 'pointer',
-                  boxShadow: !editStopTitle.trim() || !!editStopDateError ? 'none' : '0 4px 12px rgba(2, 132, 199, 0.3)',
+                  cursor: isSavingEditStop || !editStopTitle.trim() || !!editStopDateError ? 'not-allowed' : 'pointer',
+                  boxShadow: isSavingEditStop || !editStopTitle.trim() || !!editStopDateError ? 'none' : '0 4px 12px rgba(2, 132, 199, 0.3)',
                 }}
               >
-                Lưu thay đổi
+                {isSavingEditStop ? 'Đang lưu...' : 'Lưu thay đổi'}
               </button>
             </div>
           </div>
@@ -5798,6 +5975,7 @@ export default function TripDetailPage() {
               </button>
               <button
                 type="button"
+                disabled={isSavingNewStop || isSavingEditStop}
                 onClick={() => {
                   if (overlapWarningDialog.isEditing) {
                     handleSaveEditedActivity(true);
@@ -5809,15 +5987,15 @@ export default function TripDetailPage() {
                   padding: '10px 22px',
                   borderRadius: '10px',
                   border: 'none',
-                  background: '#F59E0B',
+                  background: isSavingNewStop || isSavingEditStop ? '#94A3B8' : '#F59E0B',
                   color: '#FFFFFF',
                   fontWeight: 700,
                   fontSize: '13.5px',
-                  cursor: 'pointer',
-                  boxShadow: '0 4px 12px rgba(245, 158, 11, 0.3)',
+                  cursor: isSavingNewStop || isSavingEditStop ? 'not-allowed' : 'pointer',
+                  boxShadow: isSavingNewStop || isSavingEditStop ? 'none' : '0 4px 12px rgba(245, 158, 11, 0.3)',
                 }}
               >
-                Vẫn lưu
+                {isSavingNewStop || isSavingEditStop ? 'Đang lưu...' : 'Vẫn lưu'}
               </button>
             </div>
           </div>

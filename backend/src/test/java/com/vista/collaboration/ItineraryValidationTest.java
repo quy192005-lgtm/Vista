@@ -25,9 +25,11 @@ import com.vista.trip.application.TripAccessService;
 import com.vista.trip.domain.TripEntity;
 import com.vista.trip.domain.TripRepository;
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -71,6 +73,8 @@ class ItineraryValidationTest {
 
   @BeforeEach
   void setUp() {
+    itineraryService.setClock(
+        Clock.fixed(Instant.parse("2026-11-09T00:00:00Z"), ZoneId.of("Asia/Ho_Chi_Minh")));
     trip =
         new TripEntity(
             UUID.randomUUID(), "Test Trip", LocalDate.of(2026, 11, 10), LocalDate.of(2026, 11, 12));
@@ -584,6 +588,8 @@ class ItineraryValidationTest {
   @DisplayName(
       "V-01 Mục 3: Kiểm tra 5 case qua HTTP Controller + Service trên chuyến test 10/12 – 12/12/2026")
   void v01_fiveCases_httpControllerAndServiceEndToEnd() throws Exception {
+    itineraryService.setClock(
+        Clock.fixed(Instant.parse("2026-12-10T00:00:00Z"), ZoneId.of("Asia/Ho_Chi_Minh")));
     UUID decTripId = UUID.randomUUID();
     TripEntity decTrip =
         new TripEntity(
@@ -673,5 +679,170 @@ class ItineraryValidationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"customStopName\":\"Case 5b: 12/12\",\"stopDate\":\"2026-12-12\"}"))
         .andExpect(MockMvcResultMatchers.status().isCreated());
+  }
+
+  @Test
+  @DisplayName(
+      "Lỗi 1 (Asia/Ho_Chi_Minh): Tạo/sửa điểm dừng vào ngày đã qua → 400; hôm nay & tương lai → hợp lệ")
+  void pastDateGuard_vietnamTimezone_blocksPastAndAllowsTodayAndFuture() throws Exception {
+    // 2026-12-11T17:30:00Z = 2026-12-12 00:30:00 giờ Việt Nam (UTC+7)
+    itineraryService.setClock(
+        Clock.fixed(Instant.parse("2026-12-11T17:30:00Z"), ZoneId.of("Asia/Ho_Chi_Minh")));
+
+    UUID testTripId = UUID.randomUUID();
+    TripEntity testTrip =
+        new TripEntity(
+            USER_ID, "Chuyến 08/12 - 13/12", LocalDate.of(2026, 12, 8), LocalDate.of(2026, 12, 13));
+    ReflectionTestUtils.setField(testTrip, "id", testTripId);
+
+    UUID pastDayId = UUID.randomUUID();
+    UUID todayDayId = UUID.randomUUID();
+    UUID futureDayId = UUID.randomUUID();
+    ItineraryDay pastDay = new ItineraryDay(testTripId, 1, LocalDate.of(2026, 12, 11));
+    ItineraryDay todayDay = new ItineraryDay(testTripId, 5, LocalDate.of(2026, 12, 12));
+    ItineraryDay futureDay = new ItineraryDay(testTripId, 6, LocalDate.of(2026, 12, 13));
+    ReflectionTestUtils.setField(pastDay, "id", pastDayId);
+    ReflectionTestUtils.setField(todayDay, "id", todayDayId);
+    ReflectionTestUtils.setField(futureDay, "id", futureDayId);
+
+    UUID existingItemId = UUID.randomUUID();
+    ItineraryItem existingFutureItem =
+        new ItineraryItem(
+            futureDay,
+            null,
+            "Điểm tương lai",
+            LocalTime.of(9, 0),
+            LocalTime.of(10, 0),
+            0,
+            null,
+            USER_ID);
+    ReflectionTestUtils.setField(existingFutureItem, "id", existingItemId);
+    ReflectionTestUtils.setField(existingFutureItem, "updatedAt", Instant.now());
+
+    CurrentUserProvider userProvider = Mockito.mock(CurrentUserProvider.class);
+    when(userProvider.getCurrentUserId()).thenReturn(USER_ID);
+    when(tripRepository.findById(testTripId)).thenReturn(Optional.of(testTrip));
+    when(dayRepository.findById(pastDayId)).thenReturn(Optional.of(pastDay));
+    when(dayRepository.findById(todayDayId)).thenReturn(Optional.of(todayDay));
+    when(dayRepository.findById(futureDayId)).thenReturn(Optional.of(futureDay));
+    when(itemRepository.findById(existingItemId)).thenReturn(Optional.of(existingFutureItem));
+    when(itemRepository.save(any(ItineraryItem.class)))
+        .thenAnswer(
+            inv -> {
+              ItineraryItem saved = inv.getArgument(0, ItineraryItem.class);
+              if (saved.getId() == null) {
+                ReflectionTestUtils.setField(saved, "id", UUID.randomUUID());
+              }
+              return saved;
+            });
+
+    MockMvc mvc =
+        MockMvcBuilders.standaloneSetup(new ItineraryController(itineraryService, userProvider))
+            .setControllerAdvice(new GlobalExceptionHandler())
+            .build();
+
+    // Tạo điểm dừng ở ngày đã qua (11/12) -> 400
+    mvc.perform(
+            MockMvcRequestBuilders.post("/api/v1/itinerary/days/{dayId}/items", pastDayId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"customStopName\":\"Quá khứ\",\"stopDate\":\"2026-12-11\"}"))
+        .andExpect(MockMvcResultMatchers.status().isBadRequest())
+        .andExpect(
+            MockMvcResultMatchers.jsonPath("$.detail")
+                .value("Không thể thêm điểm dừng vào ngày đã qua"));
+
+    // Chuyển/sửa điểm dừng về ngày đã qua (11/12) -> 400
+    mvc.perform(
+            MockMvcRequestBuilders.patch("/api/v1/itinerary/items/{itemId}", existingItemId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"dayId\":\"" + pastDayId + "\",\"stopDate\":\"2026-12-11\"}"))
+        .andExpect(MockMvcResultMatchers.status().isBadRequest())
+        .andExpect(
+            MockMvcResultMatchers.jsonPath("$.detail")
+                .value("Không thể thêm điểm dừng vào ngày đã qua"));
+
+    // Tạo điểm dừng ở hôm nay (12/12) -> 201
+    mvc.perform(
+            MockMvcRequestBuilders.post("/api/v1/itinerary/days/{dayId}/items", todayDayId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"customStopName\":\"Hôm nay\",\"stopDate\":\"2026-12-12\"}"))
+        .andExpect(MockMvcResultMatchers.status().isCreated());
+
+    // Tạo điểm dừng ở tương lai (13/12) -> 201
+    mvc.perform(
+            MockMvcRequestBuilders.post("/api/v1/itinerary/days/{dayId}/items", futureDayId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"customStopName\":\"Tương lai\",\"stopDate\":\"2026-12-13\"}"))
+        .andExpect(MockMvcResultMatchers.status().isCreated());
+  }
+
+  @Test
+  @DisplayName(
+      "Lỗi 2: Thêm điểm trùng tên (không phân biệt hoa thường/khoảng trắng) trong 10s → trả 200 bản đã có; sau 10s → tạo mới 201")
+  void createItem_deduplicatesWithin10SecondsAndCreatesAfterWindow() throws Exception {
+    Instant t0 = Instant.parse("2026-12-12T10:00:00Z");
+    itineraryService.setClock(Clock.fixed(t0, ZoneId.of("Asia/Ho_Chi_Minh")));
+
+    UUID testTripId = UUID.randomUUID();
+    TripEntity testTrip =
+        new TripEntity(
+            USER_ID, "Chuyến Dedupe", LocalDate.of(2026, 12, 12), LocalDate.of(2026, 12, 14));
+    ReflectionTestUtils.setField(testTrip, "id", testTripId);
+
+    UUID dayId = UUID.randomUUID();
+    ItineraryDay day = new ItineraryDay(testTripId, 1, LocalDate.of(2026, 12, 12));
+    ReflectionTestUtils.setField(day, "id", dayId);
+
+    List<ItineraryItem> stored = new java.util.ArrayList<>();
+    when(tripRepository.findById(testTripId)).thenReturn(Optional.of(testTrip));
+    when(dayRepository.findById(dayId)).thenReturn(Optional.of(day));
+    when(itemRepository.findByDayIdOrderBySortOrderAsc(dayId))
+        .thenAnswer(inv -> List.copyOf(stored));
+    when(itemRepository.save(any(ItineraryItem.class)))
+        .thenAnswer(
+            inv -> {
+              ItineraryItem saved = inv.getArgument(0, ItineraryItem.class);
+              if (saved.getId() == null) {
+                ReflectionTestUtils.setField(saved, "id", UUID.randomUUID());
+              }
+              stored.add(saved);
+              return saved;
+            });
+
+    CurrentUserProvider userProvider = Mockito.mock(CurrentUserProvider.class);
+    when(userProvider.getCurrentUserId()).thenReturn(USER_ID);
+    MockMvc mvc =
+        MockMvcBuilders.standaloneSetup(new ItineraryController(itineraryService, userProvider))
+            .setControllerAdvice(new GlobalExceptionHandler())
+            .build();
+
+    // Lần 1 tại t0: tạo mới -> 201 Created
+    mvc.perform(
+            MockMvcRequestBuilders.post("/api/v1/itinerary/days/{dayId}/items", dayId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"customStopName\":\"  Chờ Đi  Chill Cafe  \"}"))
+        .andExpect(MockMvcResultMatchers.status().isCreated());
+    assertThat(stored).hasSize(1);
+    UUID firstId = stored.get(0).getId();
+
+    // Lần 2 tại t0 + 5s (trùng tên khác hoa thường & khoảng trắng) -> 200 OK trả đúng ID cũ, không
+    // tạo thêm
+    itineraryService.setClock(Clock.fixed(t0.plusSeconds(5), ZoneId.of("Asia/Ho_Chi_Minh")));
+    mvc.perform(
+            MockMvcRequestBuilders.post("/api/v1/itinerary/days/{dayId}/items", dayId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"customStopName\":\"chờ đi chill cafe\"}"))
+        .andExpect(MockMvcResultMatchers.status().isOk())
+        .andExpect(MockMvcResultMatchers.jsonPath("$.id").value(firstId.toString()));
+    assertThat(stored).hasSize(1);
+
+    // Lần 3 tại t0 + 11s (quá cửa sổ 10s) -> tạo mới 201 Created
+    itineraryService.setClock(Clock.fixed(t0.plusSeconds(11), ZoneId.of("Asia/Ho_Chi_Minh")));
+    mvc.perform(
+            MockMvcRequestBuilders.post("/api/v1/itinerary/days/{dayId}/items", dayId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"customStopName\":\"chờ đi chill cafe\"}"))
+        .andExpect(MockMvcResultMatchers.status().isCreated());
+    assertThat(stored).hasSize(2);
   }
 }

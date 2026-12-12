@@ -28,6 +28,15 @@ public class ItineraryController {
 
   private final ItineraryService itineraryService;
   private final CurrentUserProvider currentUserProvider;
+  private final Object[] dayCreateLocks = initLocks();
+
+  private static Object[] initLocks() {
+    Object[] locks = new Object[256];
+    for (int i = 0; i < locks.length; i++) {
+      locks[i] = new Object();
+    }
+    return locks;
+  }
 
   public ItineraryController(
       ItineraryService itineraryService, CurrentUserProvider currentUserProvider) {
@@ -60,8 +69,13 @@ public class ItineraryController {
   public ResponseEntity<ItineraryItemResponse> createItem(
       @PathVariable UUID dayId, @Valid @RequestBody CreateItineraryItemRequest request) {
     UUID userId = currentUserProvider.getCurrentUserId();
-    return ResponseEntity.status(HttpStatus.CREATED)
-        .body(itineraryService.createItem(dayId, userId, request));
+    Object lock = dayCreateLocks[Math.floorMod(dayId.hashCode(), dayCreateLocks.length)];
+    ItineraryService.CreateItemResult result;
+    synchronized (lock) {
+      result = itineraryService.createItemWithStatus(dayId, userId, request);
+    }
+    HttpStatus status = result.deduplicated() ? HttpStatus.OK : HttpStatus.CREATED;
+    return ResponseEntity.status(status).body(result.item());
   }
 
   @PatchMapping("/itinerary/items/{itemId}")

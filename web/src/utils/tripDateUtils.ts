@@ -317,3 +317,49 @@ export function resolveTripStatus(
   return resolveTripStatusDetails(startDateStr, endDateStr, fallbackStatus, currentDate).status;
 }
 
+export const VIETNAM_TIMEZONE = 'Asia/Ho_Chi_Minh';
+
+/**
+ * Return today's calendar date (YYYY-MM-DD) in Vietnam timezone (Asia/Ho_Chi_Minh).
+ */
+export function getTodayVietnamIso(currentDate: Date = new Date()): string {
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: VIETNAM_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const parts = formatter.formatToParts(currentDate);
+  const year = parts.find((p) => p.type === 'year')?.value;
+  const month = parts.find((p) => p.type === 'month')?.value;
+  const day = parts.find((p) => p.type === 'day')?.value;
+  if (year && month && day) {
+    return `${year}-${month}-${day}`;
+  }
+  return `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}-${String(currentDate.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Convert DD/MM/YYYY, DD/MM, or YYYY-MM-DD string to comparable YYYY-MM-DD format.
+ */
+export function toVietnamComparableIso(dateStr?: string, fallbackYear?: number): string | null {
+  const parts = parseDateParts(dateStr);
+  if (!parts) return null;
+  const year = parts.year ?? fallbackYear;
+  if (!year || !isValidCalendarDate(year, parts.month, parts.day)) return null;
+  return `${year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
+}
+
+/**
+ * Return true iff the given date is strictly before today in Vietnam timezone (Asia/Ho_Chi_Minh).
+ */
+export function isPastVietnamDate(
+  dateStr?: string,
+  currentDate: Date = new Date(),
+  fallbackYear?: number
+): boolean {
+  const targetIso = toVietnamComparableIso(dateStr, fallbackYear);
+  if (!targetIso) return false;
+  return targetIso < getTodayVietnamIso(currentDate);
+}
+

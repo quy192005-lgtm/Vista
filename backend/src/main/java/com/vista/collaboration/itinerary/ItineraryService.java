@@ -11,12 +11,15 @@ import com.vista.trip.application.TripAccessService;
 import com.vista.trip.domain.TripEntity;
 import com.vista.trip.domain.TripRepository;
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -61,6 +64,16 @@ public class ItineraryService {
   }
 
   private static final DateTimeFormatter VI_DATE_FORMAT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+  private static final ZoneId VIETNAM_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+  private static final long DEDUPE_WINDOW_SECONDS = 10L;
+
+  private Clock clock = Clock.system(VIETNAM_ZONE);
+
+  public void setClock(Clock clock) {
+    this.clock = clock != null ? clock : Clock.system(VIETNAM_ZONE);
+  }
+
+  public record CreateItemResult(ItineraryItemResponse item, boolean deduplicated) {}
 
   // -- Itinerary Days ----------------------------------------------------
 
@@ -99,6 +112,11 @@ public class ItineraryService {
 
   public ItineraryItemResponse createItem(
       UUID dayId, UUID userId, CreateItineraryItemRequest request) {
+    return createItemWithStatus(dayId, userId, request).item();
+  }
+
+  public CreateItemResult createItemWithStatus(
+      UUID dayId, UUID userId, CreateItineraryItemRequest request) {
     ItineraryDay day = findDayOrThrow(dayId);
     tripAccessService.requireMember(day.getTripId(), userId);
 
@@ -125,22 +143,34 @@ public class ItineraryService {
               });
     }
 
+    LocalDate effectiveDate =
+        request.getStopDate() != null ? request.getStopDate() : day.getTripDate();
+    validateDateNotInPast(effectiveDate);
+
     if (request.getStartTime() != null
         && request.getEndTime() != null
         && !request.getEndTime().isAfter(request.getStartTime())) {
       throw new IllegalArgumentException("Giờ kết thúc phải sau giờ bắt đầu");
     }
 
+    ItineraryItem duplicate = findRecentDuplicateItem(day, request);
+    if (duplicate != null) {
+      return new CreateItemResult(ItineraryItemResponse.from(duplicate), true);
+    }
+
+    String cleanName =
+        request.getCustomStopName() != null ? request.getCustomStopName().trim() : null;
     ItineraryItem item =
         new ItineraryItem(
             day,
             request.getDestinationId(),
-            request.getCustomStopName(),
+            cleanName,
             request.getStartTime(),
             request.getEndTime(),
             request.getSortOrder(),
             request.getNote(),
             userId);
+    item.setUpdatedAt(clock.instant());
 
     ItineraryItem saved = itemRepository.save(item);
     notifyTripMembers(
@@ -148,7 +178,7 @@ public class ItineraryService {
         "Lịch trình đã thay đổi",
         "Điểm dừng \"" + stopLabel(saved) + "\" đã được thêm vào lịch trình",
         userId);
-    return ItineraryItemResponse.from(saved);
+    return new CreateItemResult(ItineraryItemResponse.from(saved), false);
   }
 
   public ItineraryItemResponse updateItem(
@@ -202,6 +232,10 @@ public class ItineraryService {
       validateDateWithinTrip(trip, item.getDay().getTripDate());
     }
 
+    LocalDate effectiveTargetDate =
+        request.getStopDate() != null ? request.getStopDate() : item.getDay().getTripDate();
+    validateDateNotInPast(effectiveTargetDate);
+
     var effectiveStart =
         request.getStartTime() != null ? request.getStartTime() : item.getStartTime();
     var effectiveEnd = request.getEndTime() != null ? request.getEndTime() : item.getEndTime();
@@ -216,7 +250,7 @@ public class ItineraryService {
     if (request.getSortOrder() != null) item.setSortOrder(request.getSortOrder());
     if (request.getNote() != null) item.setNote(request.getNote());
     item.setUpdatedBy(userId);
-    item.setUpdatedAt(Instant.now());
+    item.setUpdatedAt(clock.instant());
 
     ItineraryItem saved = itemRepository.save(item);
     notifyTripMembers(
@@ -302,6 +336,7 @@ public class ItineraryService {
           .findById(tripId)
           .ifPresent(trip -> validateDateWithinTrip(trip, day.getTripDate()));
     }
+    validateDateNotInPast(day.getTripDate());
 
     if (request.getStartTime() != null
         && request.getEndTime() != null
@@ -522,6 +557,67 @@ public class ItineraryService {
   }
 
   // -- Private helpers ---------------------------------------------------
+
+  private LocalDate todayVietnam() {
+    return LocalDate.now(clock.withZone(VIETNAM_ZONE));
+  }
+
+  private void validateDateNotInPast(LocalDate targetDate) {
+    if (targetDate != null && targetDate.isBefore(todayVietnam())) {
+      throw new IllegalArgumentException("Không thể thêm điểm dừng vào ngày đã qua");
+    }
+  }
+
+  private static String normalizeStopName(String name) {
+    if (name == null) return "";
+    return name.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+  }
+
+  private ItineraryItem findRecentDuplicateItem(
+      ItineraryDay day, CreateItineraryItemRequest request) {
+    String incomingName = normalizeStopName(request.getCustomStopName());
+    UUID incomingDestId = request.getDestinationId();
+    if (incomingName.isEmpty() && incomingDestId == null) {
+      return null;
+    }
+
+    Instant cutoff = clock.instant().minusSeconds(DEDUPE_WINDOW_SECONDS);
+    List<ItineraryDay> candidateDays = new ArrayList<>();
+    candidateDays.add(day);
+    if (day.getTripDate() != null && dayRepository != null) {
+      List<ItineraryDay> tripDays = dayRepository.findByTripIdOrderByDayNumberAsc(day.getTripId());
+      if (tripDays != null) {
+        for (ItineraryDay d : tripDays) {
+          if (d != null
+              && d.getId() != null
+              && !d.getId().equals(day.getId())
+              && day.getTripDate().equals(d.getTripDate())) {
+            candidateDays.add(d);
+          }
+        }
+      }
+    }
+
+    for (ItineraryDay candidateDay : candidateDays) {
+      List<ItineraryItem> existingItems =
+          itemRepository.findByDayIdOrderBySortOrderAsc(candidateDay.getId());
+      if (existingItems == null) continue;
+      for (ItineraryItem existing : existingItems) {
+        Instant existingTime = existing.getUpdatedAt();
+        if (existingTime == null || existingTime.isBefore(cutoff)) {
+          continue;
+        }
+        if (!incomingName.isEmpty()) {
+          if (incomingName.equals(normalizeStopName(existing.getCustomStopName()))) {
+            return existing;
+          }
+        } else if (incomingDestId != null && incomingDestId.equals(existing.getDestinationId())) {
+          return existing;
+        }
+      }
+    }
+    return null;
+  }
 
   private void validateDateWithinTrip(TripEntity trip, LocalDate targetDate) {
     if (trip == null || targetDate == null) return;
