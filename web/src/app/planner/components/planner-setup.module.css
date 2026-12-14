@@ -100,11 +100,11 @@
   margin-top: 0;
 }
 
-/* Sunny / Nắng đẹp — Vàng ấm rực rỡ nổi bật 100% theo yêu cầu */
+/* Sunny / Nắng đẹp — Dịu mắt, hài hòa với tổng thể xanh VISTA */
 .weatherWidgetSunny {
-  background: linear-gradient(135deg, #FFFDF0 0%, #FEF9C3 55%, #FEF08A 100%);
-  border: 1.5px solid #F59E0B;
-  box-shadow: 0 3px 14px rgba(245, 158, 11, 0.22);
+  background: linear-gradient(135deg, #FFFDF5 0%, #FEF9E7 100%);
+  border: 1px solid #FDE68A;
+  box-shadow: 0 3px 12px rgba(217, 119, 6, 0.10);
 }
 
 .weatherWidgetCool {
@@ -722,7 +722,7 @@
    ════════════════════════════════════════════════════════════════════ */
 .rightStickyRail {
   position: sticky;
-  top: 16px;
+  top: 82px;
   display: flex;
   flex-direction: column;
   gap: 12px;

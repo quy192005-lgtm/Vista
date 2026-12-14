@@ -1315,6 +1315,15 @@ export default function PlannerPage() {
   const [isSaved, setIsSaved] = useState<boolean>(false);
   const [savedItinerariesList, setSavedItinerariesList] = useState<SavedItineraryRecord[]>([]);
   const [savedCount, setSavedCount] = useState<number>(0);
+  const [templateUsageCounts, setTemplateUsageCounts] = useState<Record<string, number>>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = localStorage.getItem('vista_template_usage_counts');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
 
   const reloadSavedItineraries = () => {
     if (typeof window !== 'undefined') {
@@ -1617,7 +1626,7 @@ export default function PlannerPage() {
   }, [activeDestObj?.lat, activeDestObj?.lng, destination]);
 
   // Suggested itinerary cards: Curated unique highlights & distinct photography for ALL 63 provinces
-  const suggestedCards = useMemo<CuratedTemplateItem[]>(() => {
+  const rawSuggestedCards = useMemo<CuratedTemplateItem[]>(() => {
     const dLower = destination.toLowerCase();
     if (dLower.includes('đà nẵng') || dLower.includes('danang')) {
       return [
@@ -2067,7 +2076,7 @@ export default function PlannerPage() {
           durationBadge: '2N1Đ',
           timeInfo: '2 ngày 1 đêm',
           destInfo: 'Thừa Thiên Huế',
-          image: '/destinations/dest-115a08a8.webp',
+          image: 'https://images.unsplash.com/photo-1569058242253-92a9c755a0ec?auto=format&fit=crop&w=800&q=80',
           styles: ['cuisine', 'culture'],
           rating: 4.9,
           usedCount: '1.6k lượt dùng',
@@ -2457,7 +2466,102 @@ export default function PlannerPage() {
     ];
   }, [destination, cleanDestName, activeDestObj, provinceRealPlaces]);
 
+  // Thuật toán xếp hạng & đẩy tour mẫu hay được sử dụng + khớp thiết lập lên đầu
+  const suggestedCards = useMemo<CuratedTemplateItem[]>(() => {
+    const parseUsedCount = (str?: string): number => {
+      if (!str) return 0;
+      const m = str.match(/([\d.]+)\s*(k)?/i);
+      if (!m) return 0;
+      const num = parseFloat(m[1]);
+      return m[2] ? Math.round(num * 1000) : Math.round(num);
+    };
+    const parsePriceVnd = (str?: string): number => {
+      if (!str) return 2000000;
+      const digits = str.replace(/[^\d]/g, '');
+      return digits ? parseInt(digits, 10) : 2000000;
+    };
+    const normalizedUserStyles = selectedStyles.map((s) => {
+      if (s === 'heritage') return 'culture';
+      if (s === 'foodie') return 'cuisine';
+      if (s === 'cafe_checkin' || s === 'photography') return 'photo';
+      if (s === 'nature_ecotourism') return 'nature';
+      return s;
+    });
+
+    const scored = rawSuggestedCards.map((card, origIdx) => {
+      const basePopularity = parseUsedCount(card.usedCount);
+      const localHits = templateUsageCounts[card.id] || 0;
+      let score = basePopularity * 0.25 + localHits * 450;
+
+      const reasons: string[] = [];
+      if (localHits > 0) reasons.push(`Bạn hay dùng (${localHits}x)`);
+      else if (basePopularity >= 1200) reasons.push('Phổ biến nhất');
+
+      if (card.duration === duration) {
+        score += 650;
+        reasons.push(`Khớp ${card.durationBadge || duration}`);
+      }
+
+      const styleMatches = (card.styles || []).filter((st) => normalizedUserStyles.includes(st)).length;
+      if (styleMatches > 0) {
+        score += styleMatches * 300;
+        reasons.push('Hợp sở thích');
+      }
+
+      const priceVal = parsePriceVnd(card.priceFormatted);
+      if (budgetTier === 'BUDGET' && priceVal <= 1500000) score += 220;
+      else if (budgetTier === 'LUXURY' && priceVal >= 3000000) score += 220;
+      else if (budgetTier === 'STANDARD' && priceVal >= 1200000 && priceVal <= 3500000) score += 160;
+
+      return {
+        card: {
+          ...card,
+          recommendReason: reasons.length > 0 ? reasons.slice(0, 2).join(' · ') : undefined,
+        },
+        score,
+        origIdx,
+      };
+    });
+
+    scored.sort((a, b) => b.score - a.score || a.origIdx - b.origIdx);
+    return scored.map((item) => item.card);
+  }, [rawSuggestedCards, templateUsageCounts, duration, selectedStyles, budgetTier]);
+
+  // Thuật toán đẩy các điểm đến hay được sử dụng lên Gợi ý nhanh bên trái
+  const smartQuickDestinations = useMemo<string[]>(() => {
+    const defaults = ['Đà Nẵng', 'Thừa Thiên Huế', 'TP. Hồ Chí Minh', 'Sa Pa', 'Ninh Bình', 'Hà Nội'];
+    const freq: Record<string, number> = {};
+    defaults.forEach((d, i) => {
+      freq[d] = 10 - i;
+    });
+    planHistoryList.forEach((h) => {
+      if (h.destination) {
+        const clean = h.destination.replace(/,\s*Việt Nam/gi, '').trim();
+        freq[clean] = (freq[clean] || 0) + 25;
+      }
+    });
+    savedItinerariesList.forEach((s) => {
+      if (s.destination) {
+        const clean = s.destination.replace(/,\s*Việt Nam/gi, '').trim();
+        freq[clean] = (freq[clean] || 0) + 35;
+      }
+    });
+    return Object.entries(freq)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([name]) => name);
+  }, [planHistoryList, savedItinerariesList]);
+
   const handleApplyTemplate = (card: CuratedTemplateItem) => {
+    setTemplateUsageCounts((prev) => {
+      const next = { ...prev, [card.id]: (prev[card.id] || 0) + 1 };
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem('vista_template_usage_counts', JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
     setDestination(card.destInfo || destination);
     setDuration(card.duration);
     if (card.styles) setSelectedStyles(card.styles);
@@ -5181,6 +5285,7 @@ export default function PlannerPage() {
             }
           }}
           curatedTemplates={suggestedCards}
+          quickDestinations={smartQuickDestinations}
           onApplyTemplateItem={(item) => {
             handleApplyTemplate(item);
           }}

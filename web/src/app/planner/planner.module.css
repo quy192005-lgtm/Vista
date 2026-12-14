@@ -36,7 +36,7 @@
   flex-direction: column;
   -webkit-font-smoothing: antialiased;
   position: relative;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .plannerPage button {

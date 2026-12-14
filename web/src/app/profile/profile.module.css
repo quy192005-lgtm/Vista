@@ -607,3 +607,476 @@
   color: #64748B;
   font-size: 14px;
 }
+
+/* ─── HERO RIGHT STATS & BIO PREVIEW ──────────────────────────────── */
+.profileBioPreview {
+  margin: 6px 0 0 0;
+  font-size: 13px;
+  color: #475569;
+  max-width: 440px;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.avatarRemoveBtn {
+  margin-top: 6px;
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64748B;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.avatarRemoveBtn:hover {
+  color: #E11D48;
+}
+
+.profileHeroRight {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.heroStatCard {
+  min-width: 116px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.heroStatCard:hover {
+  border-color: #BAE6FD;
+  background: #F0F9FF;
+}
+
+.heroStatLabel {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64748B;
+}
+
+.heroStatValue {
+  font-size: 17px;
+  font-weight: 800;
+  color: #0F172A;
+}
+
+.heroStatBadgeOk {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #16A34A;
+}
+
+.heroStatBadgeWarn {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #D97706;
+}
+
+/* ─── FORM UX HELPERS ─────────────────────────────────────────────── */
+.labelRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.charCount {
+  font-size: 11.5px;
+  color: #64748B;
+  font-weight: 500;
+}
+
+.formActionsRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.btnSecondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 16px;
+  background: #FFFFFF;
+  color: #334155;
+  border: 1px solid #CBD5E1;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btnSecondary:hover {
+  background: #F8FAFC;
+  border-color: #94A3B8;
+}
+
+.dirtyHint {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #D97706;
+}
+
+/* ─── PASSWORD INPUT EYE & STRENGTH ───────────────────────────────── */
+.pwdInputWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pwdInputWrap .textInput {
+  padding-right: 40px;
+  width: 100%;
+}
+
+.pwdEyeBtn {
+  position: absolute;
+  right: 10px;
+  background: none;
+  border: none;
+  padding: 4px;
+  color: #64748B;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pwdEyeBtn:hover {
+  color: #0F172A;
+}
+
+.strengthRow {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.strengthTrack {
+  height: 5px;
+  border-radius: 999px;
+  background: #E2E8F0;
+  overflow: hidden;
+}
+
+.strengthFill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.2s ease, background-color 0.2s ease;
+}
+
+.strengthChecks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 11.5px;
+}
+
+.oauthHintBox {
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #F0F9FF;
+  border: 1px solid #BAE6FD;
+  color: #0369A1;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+/* ─── ACCOUNT LIFECYCLE / DANGER ZONE ─────────────────────────────── */
+.accountManageCard {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 16px;
+  padding: 24px 28px;
+  margin-top: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.accountManageActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.btnDangerOutline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 16px;
+  background: #FFF1F2;
+  color: #E11D48;
+  border: 1px solid #FECDD3;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.btnDangerOutline:hover {
+  background: #FFE4E6;
+}
+
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 2000;
+}
+
+.modalBox {
+  width: 100%;
+  max-width: 440px;
+  background: #FFFFFF;
+  border-radius: 16px;
+  padding: 24px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+}
+
+@media (max-width: 720px) {
+  .profileHeroCard {
+    padding: 20px;
+  }
+
+  .profileHeroRight {
+    width: 100%;
+  }
+
+  .heroStatCard {
+    flex: 1;
+    min-width: 96px;
+    padding: 10px 12px;
+  }
+}
+
+/* ─── PROFILE COMPLETION BAR ──────────────────────────────────────── */
+.completionCard {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 16px;
+  padding: 16px 22px;
+  margin-bottom: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.completionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.completionTitle {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #0F172A;
+}
+
+.completionPercent {
+  font-size: 13px;
+  font-weight: 800;
+  color: #0284C7;
+}
+
+.completionTrack {
+  height: 7px;
+  border-radius: 999px;
+  background: #E2E8F0;
+  overflow: hidden;
+}
+
+.completionFill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0EA5E9 0%, #0284C7 100%);
+  transition: width 0.25s ease;
+}
+
+.completionChips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.completionChipDone,
+.completionChipTodo {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+
+.completionChipDone {
+  background: #ECFDF5;
+  color: #059669;
+  border-color: #A7F3D0;
+}
+
+.completionChipTodo {
+  background: #F8FAFC;
+  color: #475569;
+  border-color: #E2E8F0;
+  cursor: pointer;
+}
+
+.completionChipTodo:hover {
+  border-color: #BAE6FD;
+  color: #0284C7;
+}
+
+/* ─── TRIPS FILTER PILLS & STATUS ─────────────────────────────────── */
+.tripFilterRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+.tripFilterPill {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid #E2E8F0;
+  background: #F8FAFC;
+  color: #475569;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.tripFilterPill:hover {
+  border-color: #CBD5E1;
+  color: #0F172A;
+}
+
+.tripFilterPillActive {
+  background: #E0F2FE;
+  border-color: #7DD3FC;
+  color: #0284C7;
+  font-weight: 700;
+}
+
+.tripStatusBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  margin-bottom: 6px;
+}
+
+/* ─── EDITORIAL FOOTER (Đồng nhất Homepage) ───────────────────────────── */
+.footerRoot {
+  background: #0F172A;
+  color: #94A3B8;
+  padding: 64px 0 32px;
+  border-top: 1px solid #1E293B;
+  margin-top: auto;
+}
+
+.footerInnerContainer {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 0 20px;
+}
+
+.footerGrid {
+  display: grid;
+  grid-template-columns: 1.5fr repeat(3, 1fr);
+  gap: 40px;
+  margin-bottom: 48px;
+}
+
+@media (max-width: 900px) {
+  .footerGrid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .footerGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.footerColTitle {
+  font-size: 13px;
+  font-weight: 700;
+  color: #FFFFFF;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  margin: 0 0 16px 0;
+}
+
+.footerLinksList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.footerLink {
+  font-size: 13.5px;
+  color: #94A3B8;
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.footerLink:hover {
+  color: #FFFFFF;
+}
+
+.footerBottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 24px;
+  border-top: 1px solid #1E293B;
+  font-size: 12.5px;
+  color: #64748B;
+  flex-wrap: wrap;
+  gap: 12px;
+}

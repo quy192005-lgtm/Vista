@@ -41,6 +41,7 @@ export interface CuratedTemplateItem {
   rating?: number | string;
   usedCount?: string;
   priceFormatted?: string;
+  recommendReason?: string;
   dailyHighlights?: Array<{
     dayNumber: number;
     title: string;
@@ -73,6 +74,7 @@ export interface PlannerSetupProps {
   onGenerate: () => void;
   onApplyTemplate: (templateId: string) => void;
   curatedTemplates?: CuratedTemplateItem[];
+  quickDestinations?: string[];
   onApplyTemplateItem?: (template: CuratedTemplateItem) => void;
   savedTrips?: Array<{
     id: string;
@@ -144,6 +146,7 @@ export function PlannerSetupView({
   onGenerate,
   onApplyTemplate,
   curatedTemplates = [],
+  quickDestinations,
   onApplyTemplateItem,
   savedTrips = [],
   onOpenSavedTrip,
@@ -160,6 +163,7 @@ export function PlannerSetupView({
   const [childCount, setChildCount] = useState(0);
   const [activeQuickDate, setActiveQuickDate] = useState<'today' | 'tomorrow' | 'weekend'>('weekend');
   const [showAllSavedTrips, setShowAllSavedTrips] = useState(false);
+  const [previewTemplate, setPreviewTemplate] = useState<CuratedTemplateItem | null>(null);
   const dateInputId = useId();
 
   const formatLocalIso = (d: Date) => {
@@ -334,7 +338,7 @@ export function PlannerSetupView({
             {/* Quick jump pills */}
             <div className={styles.quickPillsRow}>
               <span style={{ color: '#64748B', fontSize: '11px', fontWeight: 600 }}>Gợi ý nhanh:</span>
-              {QUICK_DESTINATIONS.map((city) => (
+              {(quickDestinations && quickDestinations.length > 0 ? quickDestinations : QUICK_DESTINATIONS).map((city) => (
                 <button
                   key={city}
                   type="button"
@@ -1125,10 +1129,7 @@ export function PlannerSetupView({
                         <button
                           type="button"
                           className={styles.outlineBtnSm}
-                          onClick={() => {
-                            if (onApplyTemplateItem) onApplyTemplateItem(heroTemplate);
-                            else onApplyTemplate(heroTemplate.id);
-                          }}
+                          onClick={() => setPreviewTemplate(heroTemplate)}
                         >
                           Xem chi tiết
                         </button>
@@ -1144,6 +1145,12 @@ export function PlannerSetupView({
                           <span>Dùng mẫu này</span>
                         </button>
                       </div>
+                      {heroTemplate.recommendReason && (
+                        <div style={{ marginTop: '8px', fontSize: '11.5px', fontWeight: 700, color: '#0284C7', background: '#F0F9FF', border: '1px solid #BAE6FD', borderRadius: '8px', padding: '4px 10px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                          <Sparkles size={12} />
+                          <span>Đề xuất #1: {heroTemplate.recommendReason}</span>
+                        </div>
+                      )}
                     </div>
 
                     {/* Compact Curated Cards */}
@@ -1342,6 +1349,119 @@ export function PlannerSetupView({
           <a href="#help">Trung tâm trợ giúp</a>
         </div>
       </footer>
+
+      {/* ─── Template Preview Modal ─── */}
+      {previewTemplate && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1000,
+            background: 'rgba(15, 23, 42, 0.52)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+          onClick={() => setPreviewTemplate(null)}
+        >
+          <div
+            style={{
+              background: '#FFFFFF',
+              borderRadius: '16px',
+              maxWidth: '560px',
+              width: '100%',
+              overflow: 'hidden',
+              boxShadow: '0 20px 50px rgba(15, 23, 42, 0.22)',
+              maxHeight: '85vh',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ position: 'relative', height: '180px', overflow: 'hidden' }}>
+              <img
+                src={previewTemplate.image}
+                alt={previewTemplate.title}
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+              <button
+                type="button"
+                onClick={() => setPreviewTemplate(null)}
+                style={{
+                  position: 'absolute',
+                  top: '12px',
+                  right: '12px',
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: '50%',
+                  border: 'none',
+                  background: 'rgba(15, 23, 42, 0.65)',
+                  color: '#FFFFFF',
+                  cursor: 'pointer',
+                  fontSize: '15px',
+                }}
+                aria-label="Đóng"
+              >
+                ✕
+              </button>
+            </div>
+            <div style={{ padding: '18px 22px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '12px', fontWeight: 700, color: '#0284C7', background: '#E0F2FE', padding: '3px 10px', borderRadius: '999px' }}>
+                  {previewTemplate.themeBadge || 'Lịch trình gợi ý'} · {previewTemplate.durationBadge || previewTemplate.timeInfo}
+                </span>
+                <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#D97706' }}>
+                  ★ {previewTemplate.rating || '4.9'} ({previewTemplate.usedCount || '1k+ lượt dùng'})
+                </span>
+              </div>
+              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>{previewTemplate.title}</h3>
+              <p style={{ margin: 0, fontSize: '13px', color: '#475569' }}>{previewTemplate.subtitle}</p>
+              {Array.isArray(previewTemplate.dailyHighlights) && previewTemplate.dailyHighlights.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' }}>
+                  {previewTemplate.dailyHighlights.map((day) => (
+                    <div key={day.dayNumber} style={{ padding: '10px 12px', borderRadius: '10px', background: '#F8FAFC', border: '1px solid #E2E8F0' }}>
+                      <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A', marginBottom: '2px' }}>
+                        Ngày {day.dayNumber}: {day.title}
+                      </div>
+                      <div style={{ fontSize: '12px', color: '#475569', lineHeight: 1.45 }}>{day.stops}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '10px', borderTop: '1px solid #E2E8F0', marginTop: '4px' }}>
+                <div>
+                  <span style={{ fontSize: '11.5px', color: '#64748B', display: 'block' }}>Dự toán tham khảo</span>
+                  <strong style={{ fontSize: '15px', color: '#0284C7' }}>{previewTemplate.priceFormatted || '1.500.000đ'}</strong>
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className={styles.outlineBtnSm}
+                    onClick={() => setPreviewTemplate(null)}
+                  >
+                    Đóng
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.applyBtnSm}
+                    onClick={() => {
+                      const chosen = previewTemplate;
+                      setPreviewTemplate(null);
+                      if (onApplyTemplateItem) onApplyTemplateItem(chosen);
+                      else onApplyTemplate(chosen.id);
+                    }}
+                  >
+                    <Check size={13} />
+                    <span>Dùng mẫu này</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ─── Destination Picker Modal ─── */}
       {showDestModal && (

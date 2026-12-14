@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { SkeletonProfilePage } from '@/components/common/Skeleton';
 import { uploadFileToCloud } from '@/utils/cloudImage';
+import { apiRequest } from '@/lib/api';
+import { resolveTripStatus } from '@/utils/tripDateUtils';
 import {
   User,
   ShieldCheck,
@@ -30,6 +32,13 @@ import {
   Sailboat,
   ShoppingBag,
   Loader2,
+  Eye,
+  EyeOff,
+  LogOut,
+  Trash2,
+  AlertTriangle,
+  RotateCcw,
+  Download,
 } from 'lucide-react';
 import styles from './profile.module.css';
 
@@ -106,12 +115,16 @@ export default function ProfilePage() {
   const [profileMsg, setProfileMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [profileSaving, setProfileSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Password Form State
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showCurrentPwd, setShowCurrentPwd] = useState(false);
+  const [showNewPwd, setShowNewPwd] = useState(false);
+  const [showConfirmPwd, setShowConfirmPwd] = useState(false);
   const [pwdMsg, setPwdMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [pwdSaving, setPwdSaving] = useState(false);
 
@@ -122,8 +135,13 @@ export default function ProfilePage() {
   const [bankingMsg, setBankingMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [bankingSaving, setBankingSaving] = useState(false);
   const [copiedAcc, setCopiedAcc] = useState(false);
+  const [qrLoadError, setQrLoadError] = useState(false);
+  const [tripRoleFilter, setTripRoleFilter] = useState<'ALL' | 'OWNER' | 'MEMBER'>('ALL');
 
-  const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8081/api/v1').replace(/\/+$/, '');
+  // Account Deactivation Modal State
+  const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
 
   useEffect(() => {
     const token = typeof window !== 'undefined' ? localStorage.getItem('vista_token') : null;
@@ -135,48 +153,30 @@ export default function ProfilePage() {
       document.cookie = `vista_token=${token}; path=/; max-age=604800; SameSite=Lax`;
     }
 
-    const fetchProfile = async () => {
+    const fetchInitialData = async () => {
       try {
-        const res = await fetch(`${apiBase}/users/me`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-        });
+        const [profileData, tripsData] = await Promise.all([
+          apiRequest<UserProfileData>('/users/me'),
+          apiRequest<TripItem[] | { content?: TripItem[] }>('/users/me/trips').catch(() => []),
+        ]);
 
-        if (res.ok) {
-          const data: UserProfileData = await res.json();
-          setUser(data);
-          setDisplayName(data.displayName || '');
-          setPhoneNumber(data.phoneNumber || '');
-          setBio(data.bio || '');
-          setSelectedPrefs(data.travelPreferences || []);
-          setSelectedBankCode(data.bankCode || 'MB');
-          setBankAccountNumber(data.bankAccountNumber || '');
-          setBankAccountName(data.bankAccountName || '');
-        } else if (res.status === 401) {
-          localStorage.removeItem('vista_token');
-          localStorage.removeItem('vista_user');
-          document.cookie = 'vista_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax';
-          window.dispatchEvent(new Event('vista-auth-change'));
+        setUser(profileData);
+        setAvatarLoadError(false);
+        setDisplayName(profileData.displayName || '');
+        setPhoneNumber(profileData.phoneNumber || '');
+        setBio(profileData.bio || '');
+        setSelectedPrefs(profileData.travelPreferences || []);
+        setSelectedBankCode(profileData.bankCode || 'MB');
+        setBankAccountNumber(profileData.bankAccountNumber || '');
+        setBankAccountName(profileData.bankAccountName || '');
+
+        const parsedTrips = Array.isArray(tripsData) ? tripsData : tripsData?.content || [];
+        setTrips(parsedTrips);
+      } catch (err: any) {
+        if (err?.status === 401) {
           router.replace('/login?returnUrl=/profile');
-        } else {
-          // Fallback sang thông tin cached nếu backend phản hồi mã khác
-          try {
-            const userStr = localStorage.getItem('vista_user');
-            if (userStr) {
-              const cached = JSON.parse(userStr);
-              setUser({
-                id: cached.id || 'usr-cached',
-                email: cached.email || '',
-                displayName: cached.displayName || 'VISTA Traveler',
-                roles: cached.roles || ['USER'],
-              });
-              setDisplayName(cached.displayName || '');
-            }
-          } catch {}
+          return;
         }
-      } catch (err) {
         console.error('Fetch profile error:', err);
         try {
           const userStr = localStorage.getItem('vista_user');
@@ -186,6 +186,7 @@ export default function ProfilePage() {
               id: cached.id || 'usr-cached',
               email: cached.email || '',
               displayName: cached.displayName || 'VISTA Traveler',
+              avatarUrl: cached.avatarUrl || null,
               roles: cached.roles || ['USER'],
             });
             setDisplayName(cached.displayName || '');
@@ -196,23 +197,17 @@ export default function ProfilePage() {
       }
     };
 
-    fetchProfile();
-  }, [apiBase, router]);
+    fetchInitialData();
+  }, [router]);
 
-  // Load Trips when Trips Tab is selected
+  // Refresh Trips when Trips Tab is selected
   useEffect(() => {
     if (activeTab === 'trips' && user) {
       const fetchTrips = async () => {
         setTripsLoading(true);
-        const token = localStorage.getItem('vista_token');
         try {
-          const res = await fetch(`${apiBase}/users/me/trips`, {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (res.ok) {
-            const data = await res.json();
-            setTrips(Array.isArray(data) ? data : data.content || []);
-          }
+          const data = await apiRequest<TripItem[] | { content?: TripItem[] }>('/users/me/trips');
+          setTrips(Array.isArray(data) ? data : data?.content || []);
         } catch (err) {
           console.error('Fetch trips error:', err);
         } finally {
@@ -221,7 +216,7 @@ export default function ProfilePage() {
       };
       fetchTrips();
     }
-  }, [activeTab, user, apiBase]);
+  }, [activeTab, user]);
 
   const isAdmin = useMemo(() => {
     return Boolean(user && Array.isArray(user.roles) && user.roles.some((r) => r.includes('ADMIN')));
@@ -237,45 +232,73 @@ export default function ProfilePage() {
     return name.slice(0, 2).toUpperCase();
   }, [user]);
 
+  const isProfileDirty = useMemo(() => {
+    if (!user) return false;
+    const origPrefs = [...(user.travelPreferences || [])].sort().join(',');
+    const curPrefs = [...selectedPrefs].sort().join(',');
+    return (
+      displayName.trim() !== (user.displayName || '').trim() ||
+      phoneNumber.trim() !== (user.phoneNumber || '').trim() ||
+      bio.trim() !== (user.bio || '').trim() ||
+      curPrefs !== origPrefs
+    );
+  }, [user, displayName, phoneNumber, bio, selectedPrefs]);
+
+  const passwordChecks = useMemo(() => {
+    const hasMinLen = newPassword.length >= 8;
+    const hasCase = /[a-z]/.test(newPassword) && /[A-Z]/.test(newPassword);
+    const hasNumber = /\d/.test(newPassword);
+    const hasSpecial = /[^A-Za-z0-9]/.test(newPassword);
+    const score = [hasMinLen, hasCase, hasNumber, hasSpecial].filter(Boolean).length;
+    return { hasMinLen, hasCase, hasNumber, hasSpecial, score };
+  }, [newPassword]);
+
+  const handleResetProfile = () => {
+    if (!user) return;
+    setDisplayName(user.displayName || '');
+    setPhoneNumber(user.phoneNumber || '');
+    setBio(user.bio || '');
+    setSelectedPrefs(user.travelPreferences || []);
+    setProfileMsg(null);
+  };
+
   // Save Profile Handler
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    setProfileSaving(true);
     setProfileMsg(null);
-    const token = localStorage.getItem('vista_token');
 
+    const cleanedPhone = phoneNumber.replace(/\s+/g, '');
+    if (cleanedPhone && !/^(\+84|0)[0-9]{8,10}$/.test(cleanedPhone)) {
+      setProfileMsg({
+        type: 'error',
+        text: 'Số điện thoại không hợp lệ. Vui lòng nhập theo định dạng +84... hoặc 0... (9–11 chữ số).',
+      });
+      return;
+    }
+
+    setProfileSaving(true);
     try {
-      const res = await fetch(`${apiBase}/users/me`, {
+      const updated = await apiRequest<UserProfileData>('/users/me', {
         method: 'PATCH',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          displayName,
-          phoneNumber,
-          bio,
+          displayName: displayName.trim(),
+          phoneNumber: cleanedPhone || null,
+          bio: bio.trim() || null,
           travelPreferences: selectedPrefs,
         }),
       });
 
-      if (res.ok) {
-        const updated = await res.json();
-        setUser(updated);
-        // Sync local user cache for Navbar
-        const currentSaved = localStorage.getItem('vista_user');
-        const parsed = currentSaved ? JSON.parse(currentSaved) : {};
-        parsed.displayName = updated.displayName;
-        localStorage.setItem('vista_user', JSON.stringify(parsed));
-        window.dispatchEvent(new Event('vista-auth-change'));
+      setUser(updated);
+      const currentSaved = localStorage.getItem('vista_user');
+      const parsed = currentSaved ? JSON.parse(currentSaved) : {};
+      parsed.displayName = updated.displayName;
+      localStorage.setItem('vista_user', JSON.stringify(parsed));
+      window.dispatchEvent(new Event('vista-auth-change'));
 
-        setProfileMsg({ type: 'success', text: '✓ Đã cập nhật hồ sơ cá nhân thành công!' });
-      } else {
-        const err = await res.json().catch(() => null);
-        setProfileMsg({ type: 'error', text: err?.detail || 'Không thể lưu hồ sơ. Vui lòng kiểm tra lại.' });
-      }
-    } catch {
-      setProfileMsg({ type: 'error', text: 'Lỗi kết nối máy chủ khi lưu hồ sơ.' });
+      setProfileMsg({ type: 'success', text: '✓ Đã cập nhật hồ sơ cá nhân thành công!' });
+    } catch (err: any) {
+      setProfileMsg({ type: 'error', text: err?.detail || err?.message || 'Không thể lưu hồ sơ. Vui lòng kiểm tra lại.' });
     } finally {
       setProfileSaving(false);
     }
@@ -284,40 +307,35 @@ export default function ProfilePage() {
   // Change Password Handler
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    setPwdSaving(true);
     setPwdMsg(null);
 
-    if (newPassword !== confirmPassword) {
-      setPwdMsg({ type: 'error', text: 'Mật khẩu xác nhận không khớp.' });
-      setPwdSaving(false);
+    if (passwordChecks.score < 4) {
+      setPwdMsg({ type: 'error', text: 'Mật khẩu mới cần tối thiểu 8 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt.' });
       return;
     }
 
-    const token = localStorage.getItem('vista_token');
+    if (newPassword !== confirmPassword) {
+      setPwdMsg({ type: 'error', text: 'Mật khẩu xác nhận không khớp.' });
+      return;
+    }
+
+    setPwdSaving(true);
     try {
-      const res = await fetch(`${apiBase}/users/me/password`, {
+      await apiRequest('/users/me/password', {
         method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           currentPassword,
           newPassword,
         }),
       });
 
-      if (res.ok) {
-        setPwdMsg({ type: 'success', text: '✓ Đã đổi mật khẩu thành công!' });
-        setCurrentPassword('');
-        setNewPassword('');
-        setConfirmPassword('');
-      } else {
-        const err = await res.json().catch(() => null);
-        setPwdMsg({ type: 'error', text: err?.detail || err?.message || 'Đổi mật khẩu thất bại.' });
-      }
-    } catch {
-      setPwdMsg({ type: 'error', text: 'Lỗi kết nối máy chủ.' });
+      setPwdMsg({ type: 'success', text: '✓ Đã đổi mật khẩu thành công!' });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+    } catch (err: any) {
+      setPwdMsg({ type: 'error', text: err?.detail || err?.message || 'Đổi mật khẩu thất bại.' });
     } finally {
       setPwdSaving(false);
     }
@@ -326,37 +344,38 @@ export default function ProfilePage() {
   // Save Banking Handler
   const handleSaveBanking = async (e: React.FormEvent) => {
     e.preventDefault();
-    setBankingSaving(true);
     setBankingMsg(null);
 
+    const cleanAcc = bankAccountNumber.replace(/\s+/g, '').trim();
+    if (!/^[A-Za-z0-9]{6,20}$/.test(cleanAcc)) {
+      setBankingMsg({
+        type: 'error',
+        text: 'Số tài khoản không hợp lệ (cần 6–20 ký tự chữ/số, không chứa khoảng trắng hoặc ký tự đặc biệt).',
+      });
+      return;
+    }
+
+    setBankingSaving(true);
     const bankObj = POPULAR_BANKS.find((b) => b.code === selectedBankCode);
-    const token = localStorage.getItem('vista_token');
 
     try {
-      const res = await fetch(`${apiBase}/users/me`, {
+      const updated = await apiRequest<UserProfileData>('/users/me', {
         method: 'PATCH',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           bankCode: selectedBankCode,
           bankBin: bankObj?.bin || '',
-          bankAccountNumber: bankAccountNumber.trim(),
+          bankAccountNumber: cleanAcc,
           bankAccountName: bankAccountName.trim().toUpperCase(),
         }),
       });
 
-      if (res.ok) {
-        const updated = await res.json();
-        setUser(updated);
-        setBankingMsg({ type: 'success', text: '✓ Đã lưu thông tin tài khoản ngân hàng & VietQR!' });
-      } else {
-        const err = await res.json().catch(() => null);
-        setBankingMsg({ type: 'error', text: err?.detail || 'Không thể lưu thông tin ngân hàng.' });
-      }
-    } catch {
-      setBankingMsg({ type: 'error', text: 'Lỗi kết nối máy chủ khi lưu tài khoản.' });
+      setUser(updated);
+      setBankAccountNumber(cleanAcc);
+      setQrLoadError(false);
+      setBankingMsg({ type: 'success', text: '✓ Đã lưu thông tin tài khoản ngân hàng & VietQR!' });
+    } catch (err: any) {
+      setBankingMsg({ type: 'error', text: err?.detail || err?.message || 'Không thể lưu thông tin ngân hàng.' });
     } finally {
       setBankingSaving(false);
     }
@@ -367,11 +386,59 @@ export default function ProfilePage() {
   }, [selectedBankCode]);
 
   const vietQrUrl = useMemo(() => {
-    if (!bankAccountNumber.trim() || !currentBankObj?.bin) return null;
-    const cleanAcc = bankAccountNumber.trim();
+    const cleanAcc = bankAccountNumber.replace(/\s+/g, '').trim();
+    if (!cleanAcc || !currentBankObj?.bin) return null;
     const cleanName = encodeURIComponent(bankAccountName.trim().toUpperCase() || 'VISTA MEMBER');
     return `https://img.vietqr.io/image/${currentBankObj.bin}-${cleanAcc}-compact2.png?accountName=${cleanName}`;
   }, [bankAccountNumber, bankAccountName, currentBankObj]);
+
+  useEffect(() => {
+    setQrLoadError(false);
+  }, [vietQrUrl]);
+
+  const profileCompletion = useMemo(() => {
+    const hasBioOrName = Boolean(user?.displayName?.trim() && user?.bio?.trim());
+    const hasPhone = Boolean(user?.phoneNumber?.trim());
+    const hasPrefs = Boolean(user?.travelPreferences && user.travelPreferences.length > 0);
+    const hasVietQr = Boolean(user?.bankAccountNumber?.trim());
+    const items = [
+      { id: 'bio', label: 'Tên & Bio', done: hasBioOrName, tab: 'profile' as const },
+      { id: 'phone', label: 'Số điện thoại', done: hasPhone, tab: 'profile' as const },
+      { id: 'prefs', label: 'Sở thích AI', done: hasPrefs, tab: 'profile' as const },
+      { id: 'qr', label: 'VietQR nhóm', done: hasVietQr, tab: 'banking' as const },
+    ];
+    const doneCount = items.filter((i) => i.done).length;
+    return {
+      items,
+      percent: Math.round((doneCount / items.length) * 100),
+    };
+  }, [user]);
+
+  const formatTripDate = (raw?: string) => {
+    if (!raw) return 'Chưa có ngày';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) {
+      return raw.trim().split('-').reverse().join('/');
+    }
+    return raw;
+  };
+
+  const handleDownloadQr = async () => {
+    if (!vietQrUrl) return;
+    try {
+      const response = await fetch(vietQrUrl);
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = `vista-vietqr-${selectedBankCode}-${bankAccountNumber.trim()}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(blobUrl);
+    } catch {
+      window.open(vietQrUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
 
   const togglePreference = (prefId: string) => {
     setSelectedPrefs((prev) =>
@@ -384,6 +451,18 @@ export default function ProfilePage() {
       navigator.clipboard.writeText(bankAccountNumber);
       setCopiedAcc(true);
       setTimeout(() => setCopiedAcc(false), 2000);
+    }
+  };
+
+  const syncAvatarToLocal = (url: string | null) => {
+    const userStr = localStorage.getItem('vista_user');
+    if (userStr) {
+      try {
+        const parsed = JSON.parse(userStr);
+        parsed.avatarUrl = url;
+        localStorage.setItem('vista_user', JSON.stringify(parsed));
+        window.dispatchEvent(new Event('vista-auth-change'));
+      } catch {}
     }
   };
 
@@ -404,35 +483,16 @@ export default function ProfilePage() {
     setProfileMsg(null);
     try {
       const publicUrl = await uploadFileToCloud(file, 'avatars');
-      const token = localStorage.getItem('vista_token');
-      const res = await fetch(`${apiBase}/users/me`, {
+      const updated = await apiRequest<UserProfileData>('/users/me', {
         method: 'PATCH',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ avatarUrl: publicUrl }),
       });
 
-      if (res.ok) {
-        const updated = await res.json();
-        setUser(updated);
-        setProfileMsg({ type: 'success', text: '✓ Đã cập nhật ảnh đại diện lên Supabase Cloud thành công!' });
-
-        // Sync with localStorage vista_user and notify Navbar
-        const userStr = localStorage.getItem('vista_user');
-        if (userStr) {
-          try {
-            const parsed = JSON.parse(userStr);
-            parsed.avatarUrl = publicUrl;
-            localStorage.setItem('vista_user', JSON.stringify(parsed));
-            window.dispatchEvent(new Event('vista-auth-change'));
-          } catch {}
-        }
-      } else {
-        const err = await res.json().catch(() => null);
-        setProfileMsg({ type: 'error', text: err?.detail || 'Không thể lưu đường dẫn avatar.' });
-      }
+      setUser(updated);
+      setAvatarLoadError(false);
+      syncAvatarToLocal(publicUrl);
+      setProfileMsg({ type: 'success', text: '✓ Đã cập nhật ảnh đại diện thành công!' });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Lỗi kết nối khi tải ảnh lên Cloud.';
       setProfileMsg({ type: 'error', text: msg });
@@ -441,6 +501,53 @@ export default function ProfilePage() {
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    setUploadingAvatar(true);
+    setProfileMsg(null);
+    try {
+      const updated = await apiRequest<UserProfileData>('/users/me', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ avatarUrl: '' }),
+      });
+      setUser({ ...updated, avatarUrl: null });
+      setAvatarLoadError(false);
+      syncAvatarToLocal(null);
+      setProfileMsg({ type: 'success', text: '✓ Đã gỡ ảnh đại diện, dùng avatar chữ cái mặc định.' });
+    } catch (err: any) {
+      setProfileMsg({ type: 'error', text: err?.detail || err?.message || 'Không thể gỡ ảnh đại diện.' });
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('vista_token');
+    localStorage.removeItem('vista_access_token');
+    localStorage.removeItem('vista_refresh_token');
+    localStorage.removeItem('vista_user');
+    document.cookie = 'vista_token=; path=/; max-age=0; SameSite=Lax';
+    window.dispatchEvent(new Event('vista-auth-change'));
+    router.replace('/login');
+  };
+
+  const handleDeleteAccount = async () => {
+    setDeletingAccount(true);
+    setDeleteAccountError(null);
+    try {
+      await apiRequest('/users/me', { method: 'DELETE' });
+      handleLogout();
+    } catch (err: any) {
+      setDeleteAccountError(
+        err?.detail ||
+          err?.message ||
+          'Không thể vô hiệu hóa tài khoản lúc này (vui lòng chuyển quyền Trưởng nhóm các chuyến đi đang hoạt động trước).'
+      );
+    } finally {
+      setDeletingAccount(false);
     }
   };
 
@@ -455,11 +562,12 @@ export default function ProfilePage() {
         <section className={styles.profileHeroCard}>
           <div className={styles.profileHeroLeft}>
             <div className={styles.avatarWrapper}>
-              {user?.avatarUrl ? (
+              {user?.avatarUrl && !avatarLoadError ? (
                 <img
                   src={user.avatarUrl}
                   alt={user.displayName || 'Avatar'}
                   className={styles.profileAvatarImg}
+                  onError={() => setAvatarLoadError(true)}
                 />
               ) : (
                 <div className={styles.profileAvatarLarge}>{userInitials}</div>
@@ -469,8 +577,8 @@ export default function ProfilePage() {
                 className={styles.avatarUploadBtn}
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploadingAvatar}
-                title="Thay đổi ảnh đại diện (Lưu lên Supabase Cloud)"
-                aria-label="Upload avatar lên Supabase Cloud"
+                title="Thay đổi ảnh đại diện"
+                aria-label="Tải ảnh đại diện mới"
               >
                 {uploadingAvatar ? <Loader2 size={14} className={styles.spin} /> : <Camera size={14} />}
               </button>
@@ -497,9 +605,85 @@ export default function ProfilePage() {
                 )}
               </div>
               <p className={styles.profileEmail}>{user?.email}</p>
+              {user?.bio && <p className={styles.profileBioPreview}>{user.bio}</p>}
+              {user?.avatarUrl && (
+                <button
+                  type="button"
+                  className={styles.avatarRemoveBtn}
+                  onClick={handleRemoveAvatar}
+                  disabled={uploadingAvatar}
+                >
+                  Gỡ ảnh đại diện
+                </button>
+              )}
             </div>
           </div>
+
+          <div className={styles.profileHeroRight}>
+            <button
+              type="button"
+              className={styles.heroStatCard}
+              onClick={() => setActiveTab('trips')}
+            >
+              <span className={styles.heroStatLabel}>Chuyến đi</span>
+              <span className={styles.heroStatValue}>{trips.length}</span>
+            </button>
+            <button
+              type="button"
+              className={styles.heroStatCard}
+              onClick={() => setActiveTab('profile')}
+            >
+              <span className={styles.heroStatLabel}>Sở thích</span>
+              <span className={styles.heroStatValue}>
+                {selectedPrefs.length}/{PREFERENCE_OPTIONS.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              className={styles.heroStatCard}
+              onClick={() => setActiveTab('banking')}
+            >
+              <span className={styles.heroStatLabel}>Nhận tiền VietQR</span>
+              {user?.bankAccountNumber ? (
+                <span className={styles.heroStatBadgeOk}>✓ {user.bankCode || 'Đã liên kết'}</span>
+              ) : (
+                <span className={styles.heroStatBadgeWarn}>Chưa cài đặt</span>
+              )}
+            </button>
+          </div>
         </section>
+
+        {/* ─── 1.5 PROFILE COMPLETION BAR ─── */}
+        {profileCompletion.percent < 100 && (
+          <section className={styles.completionCard}>
+            <div className={styles.completionHeader}>
+              <span className={styles.completionTitle}>Hoàn thiện hồ sơ du lịch để AI &amp; Thủ quỹ hoạt động tối ưu</span>
+              <span className={styles.completionPercent}>{profileCompletion.percent}%</span>
+            </div>
+            <div className={styles.completionTrack}>
+              <div className={styles.completionFill} style={{ width: `${profileCompletion.percent}%` }} />
+            </div>
+            <div className={styles.completionChips}>
+              {profileCompletion.items.map((item) =>
+                item.done ? (
+                  <span key={item.id} className={styles.completionChipDone}>
+                    <Check size={12} />
+                    <span>{item.label}</span>
+                  </span>
+                ) : (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={styles.completionChipTodo}
+                    onClick={() => setActiveTab(item.tab)}
+                  >
+                    <span>+ {item.label}</span>
+                  </button>
+                )
+              )}
+            </div>
+          </section>
+        )}
 
         {/* ─── 2. ADMIN CALLOUT BANNER (Only when ROLE_ADMIN) ─── */}
         {isAdmin && (
@@ -590,10 +774,14 @@ export default function ProfilePage() {
                 </div>
 
                 <div className={styles.formGroup}>
-                  <label className={styles.fieldLabel}>Giới thiệu ngắn (Bio)</label>
+                  <div className={styles.labelRow}>
+                    <label className={styles.fieldLabel}>Giới thiệu ngắn (Bio)</label>
+                    <span className={styles.charCount}>{bio.length} / 300</span>
+                  </div>
                   <textarea
                     className={styles.textareaInput}
                     value={bio}
+                    maxLength={300}
                     onChange={(e) => setBio(e.target.value)}
                     placeholder="Chia sẻ một vài điều về phong cách du lịch của bạn..."
                   />
@@ -633,16 +821,40 @@ export default function ProfilePage() {
                   </div>
                 </div>
 
-                <button type="submit" className={styles.btnPrimary} disabled={profileSaving}>
-                  {profileSaving ? 'Đang lưu...' : 'Lưu thay đổi hồ sơ'}
-                </button>
+                <div className={styles.formActionsRow}>
+                  <button type="submit" className={styles.btnPrimary} disabled={profileSaving}>
+                    {profileSaving ? 'Đang lưu...' : 'Lưu thay đổi hồ sơ'}
+                  </button>
+                  {isProfileDirty && (
+                    <>
+                      <button
+                        type="button"
+                        className={styles.btnSecondary}
+                        onClick={handleResetProfile}
+                        disabled={profileSaving}
+                      >
+                        <RotateCcw size={14} />
+                        <span>Khôi phục</span>
+                      </button>
+                      <span className={styles.dirtyHint}>• Bạn có thay đổi chưa lưu</span>
+                    </>
+                  )}
+                </div>
               </form>
             </div>
 
             {/* Password Change Form */}
             <div className={styles.panelCard}>
-              <h2 className={styles.panelTitle}>Bảo mật & Đổi mật khẩu</h2>
+              <h2 className={styles.panelTitle}>Bảo mật &amp; Đổi mật khẩu</h2>
               <p className={styles.panelSubtitle}>Để đảm bảo an toàn, không chia sẻ mật khẩu của bạn với bất kỳ ai.</p>
+
+              <div className={styles.oauthHintBox}>
+                Nếu bạn đăng nhập bằng <strong>Google</strong> và chưa từng đặt mật khẩu riêng cho VISTA, hãy dùng{' '}
+                <Link href="/forgot-password" style={{ color: '#0284C7', fontWeight: 700, textDecoration: 'underline' }}>
+                  Quên mật khẩu
+                </Link>{' '}
+                để tạo mật khẩu lần đầu trước khi đổi tại đây.
+              </div>
 
               {pwdMsg && (
                 <div className={pwdMsg.type === 'success' ? styles.alertSuccess : styles.alertError}>
@@ -653,35 +865,109 @@ export default function ProfilePage() {
               <form onSubmit={handleChangePassword}>
                 <div className={styles.formGroup}>
                   <label className={styles.fieldLabel}>Mật khẩu hiện tại</label>
-                  <input
-                    type="password"
-                    className={styles.textInput}
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    required
-                  />
+                  <div className={styles.pwdInputWrap}>
+                    <input
+                      type={showCurrentPwd ? 'text' : 'password'}
+                      className={styles.textInput}
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      required
+                    />
+                    <button
+                      type="button"
+                      className={styles.pwdEyeBtn}
+                      onClick={() => setShowCurrentPwd((p) => !p)}
+                      aria-label={showCurrentPwd ? 'Ẩn mật khẩu hiện tại' : 'Hiện mật khẩu hiện tại'}
+                    >
+                      {showCurrentPwd ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
                 </div>
                 <div className={styles.formGridTwoCol}>
                   <div className={styles.formGroup}>
                     <label className={styles.fieldLabel}>Mật khẩu mới (Tối thiểu 8 ký tự)</label>
-                    <input
-                      type="password"
-                      className={styles.textInput}
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Bao gồm chữ hoa, thường, số & ký tự đặc biệt"
-                      required
-                    />
+                    <div className={styles.pwdInputWrap}>
+                      <input
+                        type={showNewPwd ? 'text' : 'password'}
+                        className={styles.textInput}
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="Bao gồm chữ hoa, thường, số & ký tự đặc biệt"
+                        required
+                      />
+                      <button
+                        type="button"
+                        className={styles.pwdEyeBtn}
+                        onClick={() => setShowNewPwd((p) => !p)}
+                        aria-label={showNewPwd ? 'Ẩn mật khẩu mới' : 'Hiện mật khẩu mới'}
+                      >
+                        {showNewPwd ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                    {newPassword.length > 0 && (
+                      <div className={styles.strengthRow}>
+                        <div className={styles.strengthTrack}>
+                          <div
+                            className={styles.strengthFill}
+                            style={{
+                              width: `${(passwordChecks.score / 4) * 100}%`,
+                              backgroundColor:
+                                passwordChecks.score <= 1
+                                  ? '#EF4444'
+                                  : passwordChecks.score <= 3
+                                  ? '#F59E0B'
+                                  : '#16A34A',
+                            }}
+                          />
+                        </div>
+                        <div className={styles.strengthChecks}>
+                          <span style={{ color: passwordChecks.hasMinLen ? '#16A34A' : '#64748B' }}>
+                            {passwordChecks.hasMinLen ? '✓' : '○'} ≥ 8 ký tự
+                          </span>
+                          <span style={{ color: passwordChecks.hasCase ? '#16A34A' : '#64748B' }}>
+                            {passwordChecks.hasCase ? '✓' : '○'} Hoa &amp; thường
+                          </span>
+                          <span style={{ color: passwordChecks.hasNumber ? '#16A34A' : '#64748B' }}>
+                            {passwordChecks.hasNumber ? '✓' : '○'} Chữ số
+                          </span>
+                          <span style={{ color: passwordChecks.hasSpecial ? '#16A34A' : '#64748B' }}>
+                            {passwordChecks.hasSpecial ? '✓' : '○'} Ký tự đặc biệt
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </div>
                   <div className={styles.formGroup}>
                     <label className={styles.fieldLabel}>Xác nhận mật khẩu mới</label>
-                    <input
-                      type="password"
-                      className={styles.textInput}
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      required
-                    />
+                    <div className={styles.pwdInputWrap}>
+                      <input
+                        type={showConfirmPwd ? 'text' : 'password'}
+                        className={styles.textInput}
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        required
+                      />
+                      <button
+                        type="button"
+                        className={styles.pwdEyeBtn}
+                        onClick={() => setShowConfirmPwd((p) => !p)}
+                        aria-label={showConfirmPwd ? 'Ẩn xác nhận mật khẩu' : 'Hiện xác nhận mật khẩu'}
+                      >
+                        {showConfirmPwd ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                    {confirmPassword.length > 0 && (
+                      <div
+                        style={{
+                          marginTop: '6px',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          color: newPassword === confirmPassword ? '#16A34A' : '#E11D48',
+                        }}
+                      >
+                        {newPassword === confirmPassword ? '✓ Mật khẩu khớp' : '✕ Mật khẩu xác nhận chưa khớp'}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -691,13 +977,42 @@ export default function ProfilePage() {
                 </button>
               </form>
             </div>
+
+            {/* Account Management / Danger Zone */}
+            <div className={styles.accountManageCard}>
+              <div>
+                <h2 className={styles.panelTitle} style={{ marginBottom: '4px' }}>
+                  Quản lý phiên &amp; Tài khoản
+                </h2>
+                <p className={styles.panelSubtitle} style={{ marginBottom: 0 }}>
+                  Đăng xuất khỏi thiết bị hiện tại hoặc vô hiệu hóa tài khoản VISTA của bạn.
+                </p>
+              </div>
+              <div className={styles.accountManageActions}>
+                <button type="button" className={styles.btnSecondary} onClick={handleLogout}>
+                  <LogOut size={15} />
+                  <span>Đăng xuất</span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnDangerOutline}
+                  onClick={() => {
+                    setDeleteAccountError(null);
+                    setShowDeleteAccountModal(true);
+                  }}
+                >
+                  <Trash2 size={15} />
+                  <span>Vô hiệu hóa tài khoản</span>
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
         {/* ─── TAB 2: CHUYẾN ĐI CỦA TÔI ─── */}
         {activeTab === 'trips' && (
           <div className={styles.panelCard}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
               <div>
                 <h2 className={styles.panelTitle}>Chuyến đi của tôi</h2>
                 <p className={styles.panelSubtitle} style={{ marginBottom: 0 }}>
@@ -708,6 +1023,32 @@ export default function ProfilePage() {
                 + Tạo chuyến đi mới
               </Link>
             </div>
+
+            {trips.length > 0 && (
+              <div className={styles.tripFilterRow}>
+                <button
+                  type="button"
+                  className={`${styles.tripFilterPill} ${tripRoleFilter === 'ALL' ? styles.tripFilterPillActive : ''}`}
+                  onClick={() => setTripRoleFilter('ALL')}
+                >
+                  Tất cả ({trips.length})
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.tripFilterPill} ${tripRoleFilter === 'OWNER' ? styles.tripFilterPillActive : ''}`}
+                  onClick={() => setTripRoleFilter('OWNER')}
+                >
+                  Tôi làm Trưởng nhóm ({trips.filter((t) => t.membershipRole === 'OWNER').length})
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.tripFilterPill} ${tripRoleFilter === 'MEMBER' ? styles.tripFilterPillActive : ''}`}
+                  onClick={() => setTripRoleFilter('MEMBER')}
+                >
+                  Tôi tham gia ({trips.filter((t) => t.membershipRole !== 'OWNER').length})
+                </button>
+              </div>
+            )}
 
             {tripsLoading ? (
               <div style={{ textAlign: 'center', padding: '32px', color: '#64748B' }}>Đang tải danh sách chuyến đi...</div>
@@ -721,39 +1062,69 @@ export default function ProfilePage() {
               </div>
             ) : (
               <div className={styles.tripsGrid}>
-                {trips.map((tr) => {
-                  const isOwner = tr.membershipRole === 'OWNER';
-                  return (
-                    <div key={tr.id} className={styles.tripCard}>
-                      <div className={styles.tripCardHeader}>
+                {trips
+                  .filter((tr) => {
+                    if (tripRoleFilter === 'OWNER') return tr.membershipRole === 'OWNER';
+                    if (tripRoleFilter === 'MEMBER') return tr.membershipRole !== 'OWNER';
+                    return true;
+                  })
+                  .map((tr) => {
+                    const isOwner = tr.membershipRole === 'OWNER';
+                    const effectiveStatus = resolveTripStatus(
+                      tr.startDate,
+                      tr.endDate,
+                      (tr.status as any) || 'PLANNING'
+                    );
+                    const statusStyle =
+                      effectiveStatus === 'ACTIVE' || effectiveStatus === 'ONGOING'
+                        ? { label: '● Đang diễn ra', bg: '#DCFCE7', color: '#15803D' }
+                        : effectiveStatus === 'COMPLETED'
+                        ? { label: '✓ Đã hoàn thành', bg: '#F1F5F9', color: '#475569' }
+                        : { label: '○ Đang lên kế hoạch', bg: '#E0F2FE', color: '#0284C7' };
+
+                    return (
+                      <div key={tr.id} className={styles.tripCard}>
                         <div>
-                          <h3 className={styles.tripTitle}>{tr.title}</h3>
-                          <p className={styles.tripDestination}>📍 {tr.destinationSummary || 'Việt Nam'}</p>
+                          <span
+                            className={styles.tripStatusBadge}
+                            style={{ backgroundColor: statusStyle.bg, color: statusStyle.color }}
+                          >
+                            {statusStyle.label}
+                          </span>
+                          <div className={styles.tripCardHeader}>
+                            <div>
+                              <h3 className={styles.tripTitle}>{tr.title}</h3>
+                              <p className={styles.tripDestination}>📍 {tr.destinationSummary || 'Việt Nam'}</p>
+                            </div>
+                            {isOwner ? (
+                              <span className={styles.badgeOwner}>👑 Trưởng nhóm</span>
+                            ) : (
+                              <span className={styles.badgeMember}>👥 Thành viên</span>
+                            )}
+                          </div>
                         </div>
-                        {isOwner ? (
-                          <span className={styles.badgeOwner}>👑 Trưởng nhóm</span>
-                        ) : (
-                          <span className={styles.badgeMember}>👥 Thành viên</span>
-                        )}
-                      </div>
 
-                      <div className={styles.tripMeta}>
-                        <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <Calendar size={13} />
-                          {tr.startDate || 'Sắp tới'}
-                        </span>
-                        <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <UsersIcon size={13} />
-                          {tr.memberCount || 1} người
-                        </span>
-                      </div>
+                        <div className={styles.tripMeta}>
+                          <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <Calendar size={13} />
+                            {tr.startDate
+                              ? tr.endDate
+                                ? `${formatTripDate(tr.startDate)} – ${formatTripDate(tr.endDate)}`
+                                : formatTripDate(tr.startDate)
+                              : 'Chưa thiết lập ngày'}
+                          </span>
+                          <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <UsersIcon size={13} />
+                            {tr.memberCount || 1} người
+                          </span>
+                        </div>
 
-                      <Link href={`/trips/${tr.id}`} className={styles.btnViewTrip}>
-                        Xem chi tiết lịch trình & chi phí →
-                      </Link>
-                    </div>
-                  );
-                })}
+                        <Link href={`/trips/${tr.id}`} className={styles.btnViewTrip}>
+                          Xem chi tiết lịch trình &amp; chi phí →
+                        </Link>
+                      </div>
+                    );
+                  })}
               </div>
             )}
           </div>
@@ -824,12 +1195,24 @@ export default function ProfilePage() {
             {vietQrUrl ? (
               <div className={styles.vietQrPreviewBox}>
                 <div className={styles.vietQrImageWrapper}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={vietQrUrl} alt="Mã VietQR cá nhân" className={styles.vietQrImg} />
+                  {!qrLoadError ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={vietQrUrl}
+                      alt="Mã VietQR cá nhân"
+                      className={styles.vietQrImg}
+                      onError={() => setQrLoadError(true)}
+                    />
+                  ) : (
+                    <div style={{ padding: '24px 12px', textAlign: 'center', color: '#64748B', fontSize: '12px' }}>
+                      <QrCode size={32} style={{ opacity: 0.4, marginBottom: '6px' }} />
+                      <div>Không tải được ảnh VietQR. Vui lòng kiểm tra lại số tài khoản.</div>
+                    </div>
+                  )}
                 </div>
                 <div className={styles.vietQrDetails}>
                   <h4 className={styles.qrBankName}>{currentBankObj.name}</h4>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <p className={styles.qrAccountNumber}>{bankAccountNumber}</p>
                     <button
                       type="button"
@@ -839,6 +1222,17 @@ export default function ProfilePage() {
                     >
                       {copiedAcc ? <Check size={16} color="#16A34A" /> : <Copy size={16} />}
                     </button>
+                    {!qrLoadError && (
+                      <button
+                        type="button"
+                        onClick={handleDownloadQr}
+                        className={styles.btnSecondary}
+                        style={{ height: '30px', padding: '0 10px', fontSize: '12px' }}
+                      >
+                        <Download size={13} />
+                        <span>Tải mã VietQR</span>
+                      </button>
+                    )}
                   </div>
                   <p className={styles.qrAccountName}>{bankAccountName || 'TÊN CHỦ TÀI KHOẢN'}</p>
                   <p className={styles.qrGuideText}>
@@ -855,6 +1249,122 @@ export default function ProfilePage() {
           </div>
         )}
       </main>
+
+      {showDeleteAccountModal && (
+        <div
+          className={styles.modalBackdrop}
+          onClick={() => !deletingAccount && setShowDeleteAccountModal(false)}
+        >
+          <div className={styles.modalBox} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
+              <div
+                style={{
+                  width: '40px',
+                  height: '40px',
+                  borderRadius: '12px',
+                  background: '#FEE2E2',
+                  color: '#DC2626',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <AlertTriangle size={20} />
+              </div>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#0F172A' }}>
+                  Xác nhận vô hiệu hóa tài khoản
+                </h3>
+                <span style={{ fontSize: '12.5px', color: '#64748B' }}>{user?.email}</span>
+              </div>
+            </div>
+
+            <p style={{ fontSize: '13.5px', color: '#475569', lineHeight: 1.55, margin: '0 0 14px 0' }}>
+              Tài khoản của bạn sẽ bị vô hiệu hóa (xóa mềm) và tự động đăng xuất. Dữ liệu lịch sử chuyến đi và chi tiêu nhóm vẫn được bảo toàn.
+            </p>
+
+            {deleteAccountError && (
+              <div className={styles.alertError} style={{ marginBottom: '14px' }}>
+                {deleteAccountError}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+              <button
+                type="button"
+                className={styles.btnSecondary}
+                disabled={deletingAccount}
+                onClick={() => setShowDeleteAccountModal(false)}
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                className={styles.btnDangerOutline}
+                disabled={deletingAccount}
+                onClick={handleDeleteAccount}
+              >
+                {deletingAccount ? 'Đang xử lý...' : 'Xác nhận vô hiệu hóa'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── EDITORIAL FOOTER (Đồng nhất Homepage) ─── */}
+      <footer className={styles.footerRoot}>
+        <div className={styles.footerInnerContainer}>
+          <div className={styles.footerGrid}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
+                <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: '#0088CC', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#FFFFFF' }}>
+                  <Compass size={18} color="#FFFFFF" />
+                </div>
+                <span style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.3px' }}>VISTA</span>
+              </div>
+              <p style={{ fontSize: '13.5px', color: '#94A3B8', lineHeight: 1.6, maxWidth: '320px', margin: 0 }}>
+                Nền tảng du lịch thông minh Việt Nam, tiên phong kết nối di sản văn hóa, trí tuệ nhân tạo và trải nghiệm cộng tác nhóm trọn vẹn.
+              </p>
+            </div>
+
+            <div>
+              <h4 className={styles.footerColTitle}>Sản phẩm</h4>
+              <div className={styles.footerLinksList}>
+                <Link href="/planner" className={styles.footerLink}>AI Planner Pro</Link>
+                <Link href="/map" className={styles.footerLink}>Bản đồ số GPS</Link>
+                <Link href="/trips" className={styles.footerLink}>Quản lý chuyến đi</Link>
+                <Link href="/trips" className={styles.footerLink}>Thủ quỹ &amp; VietQR</Link>
+              </div>
+            </div>
+
+            <div>
+              <h4 className={styles.footerColTitle}>Di sản 4 miền</h4>
+              <div className={styles.footerLinksList}>
+                <Link href="/planner?dest=Hà Nội" className={styles.footerLink}>Hà Nội &amp; Miền Bắc</Link>
+                <Link href="/planner?dest=Thừa Thiên Huế" className={styles.footerLink}>Cố đô Huế &amp; Miền Trung</Link>
+                <Link href="/planner?dest=Hồ Chí Minh" className={styles.footerLink}>Sài Gòn &amp; Nam Bộ</Link>
+                <Link href="/planner?dest=Lâm Đồng" className={styles.footerLink}>Đà Lạt &amp; Tây Nguyên</Link>
+              </div>
+            </div>
+
+            <div>
+              <h4 className={styles.footerColTitle}>Dự án VISTA</h4>
+              <div className={styles.footerLinksList}>
+                <span className={styles.footerLink}>Đồ án tốt nghiệp 2026</span>
+                <span className={styles.footerLink}>Kiến trúc Monolith &amp; Next.js</span>
+                <span className={styles.footerLink}>Bảo mật RBAC &amp; Supabase</span>
+                <span className={styles.footerLink}>Tích hợp AI Gemini</span>
+              </div>
+            </div>
+          </div>
+
+          <div className={styles.footerBottom}>
+            <span>© 2026 VISTA Travel Platform. Bản quyền thuộc về Đội ngũ phát triển VISTA.</span>
+            <span>Tự hào lan tỏa vẻ đẹp non nước Việt Nam 🇻🇳</span>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }
