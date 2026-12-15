@@ -2129,29 +2129,32 @@ export default function TripsPage() {
       {/* ─── MODAL: CREATE TRIP (LUXURY WITH CITY PICKER) ─────────────── */}
       {showCreateModal && (
         <div className={styles.modalBackdrop} onClick={() => setShowCreateModal(false)}>
-          <div className={styles.modalBox} onClick={(e) => e.stopPropagation()} style={{ maxWidth: 540 }}>
-            <div className={styles.modalTopAccent} />
-            <button
-              type="button"
-              className={styles.btnCloseModal}
-              onClick={() => setShowCreateModal(false)}
-              aria-label="Đóng"
-              title="Đóng (Esc)"
-            >
-              <X size={18} strokeWidth={2.4} color="#334155" />
-            </button>
+          <div className={`${styles.modalBox} ${styles.modalBoxScrollable}`} onClick={(e) => e.stopPropagation()} style={{ maxWidth: 540 }}>
+            <div className={styles.modalHeaderSticky}>
+              <div className={styles.modalTopAccent} />
+              <button
+                type="button"
+                className={styles.btnCloseModal}
+                onClick={() => setShowCreateModal(false)}
+                aria-label="Đóng"
+                title="Đóng (Esc)"
+              >
+                <X size={18} strokeWidth={2.4} color="#334155" />
+              </button>
 
-            <div className={styles.modalHeaderFancy}>
-              <div className={styles.modalIconWrapper}>
-                <Compass size={24} color="#0070BA" strokeWidth={2.2} />
-              </div>
-              <div className={styles.modalHeaderText}>
-                <div className={styles.modalEyebrow}>VISTA CO-TRAVEL • KHỞI TẠO HÀNH TRÌNH</div>
-                <h3 className={styles.modalTitle}>Tạo Chuyến Đi Nhóm Mới</h3>
+              <div className={styles.modalHeaderFancy}>
+                <div className={styles.modalIconWrapper}>
+                  <Compass size={24} color="#0070BA" strokeWidth={2.2} />
+                </div>
+                <div className={styles.modalHeaderText}>
+                  <div className={styles.modalEyebrow}>VISTA CO-TRAVEL • KHỞI TẠO HÀNH TRÌNH</div>
+                  <h3 className={styles.modalTitle}>Tạo Chuyến Đi Nhóm Mới</h3>
+                </div>
               </div>
             </div>
 
-            <form onSubmit={handleCreateTrip} className={styles.modalForm}>
+            <form onSubmit={handleCreateTrip} className={styles.modalScrollForm}>
+              <div className={styles.modalScrollBody}>
               {/* Điểm đến chính (Xác định thành phố rõ ràng) */}
               <div className={styles.formGroup}>
                 <label className={styles.formLabel}>
@@ -2403,21 +2406,24 @@ export default function TripsPage() {
                 />
                 <span>Khởi tạo sẵn lịch trình mẫu theo điểm đến</span>
               </label>
+              </div>
 
               {/* Action Buttons */}
-              <div className={styles.modalActionsRow} style={{ marginTop: 6 }}>
-                <button
-                  type="button"
-                  className={styles.btnCancelModal}
-                  disabled={isCreatingTrip}
-                  onClick={() => setShowCreateModal(false)}
-                >
-                  Hủy bỏ
-                </button>
-                <button type="submit" className={styles.btnSubmitFancy} disabled={isCreatingTrip}>
-                  <Sparkles size={16} />
-                  <span>{isCreatingTrip ? 'Đang khởi tạo...' : 'Hoàn tất & Khởi tạo chuyến đi'}</span>
-                </button>
+              <div className={styles.modalFooterSticky}>
+                <div className={styles.modalActionsRow}>
+                  <button
+                    type="button"
+                    className={styles.btnCancelModal}
+                    disabled={isCreatingTrip}
+                    onClick={() => setShowCreateModal(false)}
+                  >
+                    Hủy bỏ
+                  </button>
+                  <button type="submit" className={styles.btnSubmitFancy} disabled={isCreatingTrip}>
+                    <Sparkles size={16} />
+                    <span>{isCreatingTrip ? 'Đang khởi tạo...' : 'Hoàn tất & Khởi tạo chuyến đi'}</span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>

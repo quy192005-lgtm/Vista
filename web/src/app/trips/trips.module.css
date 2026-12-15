@@ -1245,7 +1245,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: 16px;
+  overflow-y: auto;
 }
 
 .modalBox {
@@ -1253,16 +1254,75 @@
   border-radius: 24px;
   max-width: 520px;
   width: 100%;
-  padding: 30px 32px 28px;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  padding: 24px 28px 22px;
   box-shadow:
     0 24px 64px -12px rgba(15, 23, 42, 0.28),
     0 0 0 1px rgba(15, 23, 42, 0.06);
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
   position: relative;
   overflow: hidden;
   animation: modalPopIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.modalBoxScrollable {
+  padding: 0;
+  gap: 0;
+}
+
+.modalHeaderSticky {
+  padding: 22px 28px 14px;
+  border-bottom: 1px solid #F1F5F9;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.modalScrollForm {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.modalScrollBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 18px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  scrollbar-width: thin;
+  scrollbar-color: #CBD5E1 transparent;
+}
+
+.modalScrollBody::-webkit-scrollbar {
+  width: 6px;
+}
+
+.modalScrollBody::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.modalScrollBody::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 999px;
+}
+
+.modalScrollBody::-webkit-scrollbar-thumb:hover {
+  background: #94A3B8;
+}
+
+.modalFooterSticky {
+  padding: 14px 28px 20px;
+  border-top: 1px solid #F1F5F9;
+  background: #FFFFFF;
+  flex-shrink: 0;
 }
 
 .modalTopAccent {
