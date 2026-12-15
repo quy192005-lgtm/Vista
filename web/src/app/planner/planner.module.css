@@ -29,7 +29,13 @@
 /* ─── BASE PAGE WRAPPER ─── */
 .plannerPage {
   min-height: 100vh;
-  background-color: var(--vista-page-bg, #FAFBFC);
+  background-color: #EAF5FF;
+  background-image:
+    radial-gradient(ellipse 75% 50% at 12% 4%, rgba(56, 189, 248, 0.28) 0%, transparent 62%),
+    radial-gradient(ellipse 65% 48% at 88% 8%, rgba(14, 165, 233, 0.22) 0%, transparent 60%),
+    radial-gradient(ellipse 55% 45% at 52% 42%, rgba(125, 211, 252, 0.20) 0%, transparent 65%),
+    radial-gradient(ellipse 65% 50% at 80% 88%, rgba(99, 102, 241, 0.12) 0%, transparent 60%),
+    linear-gradient(155deg, #E8F4FF 0%, #F2F9FF 38%, #E1F2FE 72%, #EEF6FF 100%);
   color: var(--vista-body, #243447);
   font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   display: flex;
@@ -37,6 +43,24 @@
   -webkit-font-smoothing: antialiased;
   position: relative;
   overflow-x: clip;
+}
+
+.plannerPage::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image:
+    linear-gradient(to right, rgba(2, 132, 199, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(2, 132, 199, 0.045) 1px, transparent 1px);
+  background-size: 36px 36px;
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.65) 0%, rgba(0, 0, 0, 0.15) 75%, transparent 100%);
+}
+
+.plannerPage > * {
+  position: relative;
+  z-index: 1;
 }
 
 .plannerPage button {
@@ -4573,4 +4597,77 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+
+/* ─── EDITORIAL FOOTER (Đồng nhất Homepage & Trips) ─── */
+.footerRoot {
+  background: #0F172A;
+  color: #94A3B8;
+  padding: 64px 0 32px;
+  border-top: 1px solid #1E293B;
+  margin-top: auto;
+}
+
+.footerInnerContainer {
+  max-width: 1260px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.footerGrid {
+  display: grid;
+  grid-template-columns: 1.5fr repeat(3, 1fr);
+  gap: 40px;
+  margin-bottom: 48px;
+}
+
+@media (max-width: 900px) {
+  .footerGrid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .footerGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.footerColTitle {
+  font-size: 13px;
+  font-weight: 700;
+  color: #FFFFFF;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  margin: 0 0 16px 0;
+}
+
+.footerLinksList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.footerLink {
+  font-size: 13.5px;
+  color: #94A3B8;
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.footerLink:hover {
+  color: #FFFFFF;
+}
+
+.footerBottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 24px;
+  border-top: 1px solid #1E293B;
+  font-size: 12.5px;
+  color: #64748B;
+  flex-wrap: wrap;
+  gap: 12px;
 }

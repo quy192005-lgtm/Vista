@@ -33,6 +33,7 @@ import { fetchLiveWeatherByCoords, type RealtimeWeather } from '@/services/weath
 import styles from './planner.module.css';
 import {
   Palmtree,
+  Compass,
   Landmark,
   UtensilsCrossed,
   Trees,
@@ -9050,6 +9051,60 @@ export default function PlannerPage() {
           </div>
         </div>
       )}
+
+      {/* ─── EDITORIAL FOOTER (Đồng nhất Homepage & Trips) ─────────────────── */}
+      <footer className={styles.footerRoot}>
+        <div className={styles.footerInnerContainer}>
+          <div className={styles.footerGrid}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
+                <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: '#0088CC', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#FFFFFF' }}>
+                  <Compass size={18} color="#FFFFFF" />
+                </div>
+                <span style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.3px' }}>VISTA</span>
+              </div>
+              <p style={{ fontSize: '13.5px', color: '#94A3B8', lineHeight: 1.6, maxWidth: '320px', margin: 0 }}>
+                Nền tảng du lịch thông minh Việt Nam, tiên phong kết nối di sản văn hóa, trí tuệ nhân tạo và trải nghiệm cộng tác nhóm trọn vẹn.
+              </p>
+            </div>
+
+            <div>
+              <h4 className={styles.footerColTitle}>Sản phẩm</h4>
+              <div className={styles.footerLinksList}>
+                <Link href="/planner" className={styles.footerLink}>AI Planner Pro</Link>
+                <Link href="/map" className={styles.footerLink}>Bản đồ số GPS</Link>
+                <Link href="/trips" className={styles.footerLink}>Quản lý chuyến đi</Link>
+                <Link href="/trips" className={styles.footerLink}>Thủ quỹ &amp; VietQR</Link>
+              </div>
+            </div>
+
+            <div>
+              <h4 className={styles.footerColTitle}>Di sản 4 miền</h4>
+              <div className={styles.footerLinksList}>
+                <Link href="/planner?dest=Hà Nội" className={styles.footerLink}>Hà Nội &amp; Miền Bắc</Link>
+                <Link href="/planner?dest=Thừa Thiên Huế" className={styles.footerLink}>Cố đô Huế &amp; Miền Trung</Link>
+                <Link href="/planner?dest=Hồ Chí Minh" className={styles.footerLink}>Sài Gòn &amp; Nam Bộ</Link>
+                <Link href="/planner?dest=Lâm Đồng" className={styles.footerLink}>Đà Lạt &amp; Tây Nguyên</Link>
+              </div>
+            </div>
+
+            <div>
+              <h4 className={styles.footerColTitle}>Dự án VISTA</h4>
+              <div className={styles.footerLinksList}>
+                <span className={styles.footerLink}>Đồ án tốt nghiệp 2026</span>
+                <span className={styles.footerLink}>Kiến trúc Monolith &amp; Next.js</span>
+                <span className={styles.footerLink}>Bảo mật RBAC &amp; Supabase</span>
+                <span className={styles.footerLink}>Tích hợp AI Gemini</span>
+              </div>
+            </div>
+          </div>
+
+          <div className={styles.footerBottom}>
+            <span>© 2026 VISTA Travel Platform. Bản quyền thuộc về Đội ngũ phát triển VISTA.</span>
+            <span>Tự hào lan tỏa vẻ đẹp non nước Việt Nam 🇻🇳</span>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

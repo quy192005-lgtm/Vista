@@ -169,225 +169,323 @@ export function DestinationRequestModal({
         onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
-          maxWidth: 560,
-          maxHeight: '90vh',
-          overflowY: 'auto',
+          maxWidth: 620,
+          maxHeight: '88vh',
+          display: 'flex',
+          flexDirection: 'column',
           background: '#ffffff',
-          borderRadius: 18,
-          padding: 24,
-          boxShadow: '0 24px 60px rgba(15, 23, 42, 0.28)',
+          borderRadius: 16,
+          overflow: 'hidden',
+          boxShadow: '0 20px 50px rgba(15, 23, 42, 0.22)',
+          border: '1px solid #e2e8f0',
           color: '#0f172a',
+          fontFamily: "var(--font-sans, 'Be Vietnam Pro', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif)",
+          WebkitFontSmoothing: 'antialiased',
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-          <h2 style={{ margin: 0, fontSize: 19, fontWeight: 800 }}>
-            {mode === 'CREATE' ? 'Đề xuất thêm địa điểm còn thiếu' : 'Đề xuất cập nhật thông tin'}
-          </h2>
+        {/* Sticky Header */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 14,
+            padding: '18px 24px 16px',
+            borderBottom: '1px solid #f1f5f9',
+            background: '#ffffff',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                background: '#f0f9ff',
+                border: '1px solid #bae6fd',
+                color: '#0284c7',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                <circle cx="12" cy="10" r="3" />
+              </svg>
+            </div>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 16.5, fontWeight: 700, color: '#0f172a', letterSpacing: '-0.015em', lineHeight: 1.3 }}>
+                {mode === 'CREATE' ? 'Đề xuất địa điểm mới' : 'Đề xuất cập nhật thông tin'}
+              </h2>
+              <p style={{ margin: '2px 0 0', fontSize: 12.5, fontWeight: 400, color: '#64748b', lineHeight: 1.4 }}>
+                {mode === 'CREATE'
+                  ? 'Đóng góp địa điểm còn thiếu cho bản đồ VISTA · Kiểm duyệt trước khi hiển thị'
+                  : `Đề xuất chỉnh sửa cho "${initialDestination?.name}" · Áp dụng sau khi Admin duyệt`}
+              </p>
+            </div>
+          </div>
           <button
             type="button"
             onClick={onClose}
             disabled={submitting}
+            aria-label="Đóng"
             style={{
-              background: '#f1f5f9',
-              color: '#334155',
-              border: 'none',
-              borderRadius: 999,
-              width: 32,
-              height: 32,
+              background: '#ffffff',
+              color: '#64748b',
+              border: '1px solid #e2e8f0',
+              borderRadius: 8,
+              width: 30,
+              height: 30,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
               cursor: 'pointer',
-              fontWeight: 700,
+              fontSize: 14,
+              fontWeight: 500,
+              flexShrink: 0,
             }}
           >
             ✕
           </button>
         </div>
 
-        <p style={{ margin: '0 0 14px 0', fontSize: 13.5, color: '#475569' }}>
-          {mode === 'CREATE'
-            ? 'Đóng góp địa điểm mới chưa có trên bản đồ VISTA. Yêu cầu sẽ được kiểm duyệt trước khi hiển thị công khai.'
-            : `Đề xuất chỉnh sửa thông tin cho "${initialDestination?.name}". Dữ liệu gốc sẽ không thay đổi cho đến khi Admin phê duyệt.`}
-        </p>
+        {/* Scrollable Form Body */}
+        <form
+          id="vista-destination-request-form"
+          onSubmit={handleSubmit}
+          style={{
+            padding: '20px 24px',
+            overflowY: 'auto',
+            display: 'grid',
+            gap: 18,
+          }}
+        >
+          {error && (
+            <div
+              style={{
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                color: '#b91c1c',
+                padding: '10px 14px',
+                borderRadius: 10,
+                fontSize: 13,
+              }}
+            >
+              {error}{' '}
+              {needAuth && (
+                <Link href="/login" style={{ color: '#0284c7', fontWeight: 600, textDecoration: 'underline' }}>
+                  Đăng nhập ngay →
+                </Link>
+              )}
+            </div>
+          )}
 
-        {error && (
-          <div
-            style={{
-              background: '#fef2f2',
-              border: '1px solid #fecaca',
-              color: '#b91c1c',
-              padding: '10px 12px',
-              borderRadius: 10,
-              fontSize: 13,
-              marginBottom: 14,
-            }}
-          >
-            {error}{' '}
-            {needAuth && (
-              <Link href="/login" style={{ color: '#0284c7', fontWeight: 700, textDecoration: 'underline' }}>
-                Đăng nhập ngay →
-              </Link>
-            )}
-          </div>
-        )}
+          {/* Thông tin cơ bản */}
+          <div style={{ display: 'grid', gap: 12 }}>
+            <div style={sectionTitleStyle}>Thông tin địa điểm</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <label style={labelStyle}>
+                <span>Tên địa điểm {mode === 'CREATE' && <span style={{ color: '#e11d48' }}>*</span>}</span>
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required={mode === 'CREATE'}
+                  placeholder="VD: Bãi Rạn Nam Ô"
+                  style={inputStyle}
+                />
+              </label>
+              <label style={labelStyle}>
+                <span>Tỉnh / Thành {mode === 'CREATE' && <span style={{ color: '#e11d48' }}>*</span>}</span>
+                <input
+                  type="text"
+                  value={provinceName}
+                  onChange={(e) => setProvinceName(e.target.value)}
+                  required={mode === 'CREATE'}
+                  placeholder="VD: Đà Nẵng"
+                  style={inputStyle}
+                />
+              </label>
+            </div>
 
-        <form onSubmit={handleSubmit} style={{ display: 'grid', gap: 12 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            <label style={{ display: 'grid', gap: 4, fontSize: 13, fontWeight: 600 }}>
-              Tên địa điểm {mode === 'CREATE' && '*'}
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required={mode === 'CREATE'}
-                placeholder="VD: Bãi Rạn Nam Ô"
-                style={inputStyle}
-              />
-            </label>
-            <label style={{ display: 'grid', gap: 4, fontSize: 13, fontWeight: 600 }}>
-              Tỉnh / Thành {mode === 'CREATE' && '*'}
-              <input
-                type="text"
-                value={provinceName}
-                onChange={(e) => setProvinceName(e.target.value)}
-                required={mode === 'CREATE'}
-                placeholder="VD: Đà Nẵng"
-                style={inputStyle}
-              />
-            </label>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            <label style={{ display: 'grid', gap: 4, fontSize: 13, fontWeight: 600 }}>
-              Danh mục
-              <input
-                type="text"
-                value={categoryName}
-                onChange={(e) => setCategoryName(e.target.value)}
-                placeholder="Cảnh quan, Ẩm thực, Di tích..."
-                style={inputStyle}
-              />
-            </label>
-            <label style={{ display: 'grid', gap: 4, fontSize: 13, fontWeight: 600 }}>
-              Địa chỉ
+            <label style={labelStyle}>
+              <span>Địa chỉ cụ thể</span>
               <input
                 type="text"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
-                placeholder="Số nhà, đường, quận/huyện..."
+                placeholder="Số nhà, tên đường, phường/xã, quận/huyện..."
                 style={inputStyle}
+              />
+            </label>
+
+            <div style={labelStyle}>
+              <span>Danh mục</span>
+              <input
+                type="text"
+                value={categoryName}
+                onChange={(e) => setCategoryName(e.target.value)}
+                placeholder="Chọn nhanh bên dưới hoặc nhập danh mục..."
+                style={inputStyle}
+              />
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
+                {['Cảnh quan', 'Biển & Đảo', 'Ẩm thực', 'Di tích', 'Cà phê'].map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setCategoryName(cat)}
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 500,
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      border: categoryName === cat ? '1px solid #0284c7' : '1px solid #e2e8f0',
+                      background: categoryName === cat ? '#f0f9ff' : '#f8fafc',
+                      color: categoryName === cat ? '#0369a1' : '#475569',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Tọa độ & Giá vé */}
+          <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 12, padding: 14, display: 'grid', gap: 12 }}>
+            <div style={{ ...sectionTitleStyle, borderBottom: 'none', paddingBottom: 0 }}>Vị trí & Chi phí tham khảo</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10 }}>
+              <label style={labelStyle}>
+                <span>Vĩ độ {mode === 'CREATE' && <span style={{ color: '#e11d48' }}>*</span>}</span>
+                <input
+                  type="number"
+                  step="any"
+                  value={latitude}
+                  onChange={(e) => setLatitude(e.target.value)}
+                  required={mode === 'CREATE'}
+                  style={inputStyle}
+                />
+              </label>
+              <label style={labelStyle}>
+                <span>Kinh độ {mode === 'CREATE' && <span style={{ color: '#e11d48' }}>*</span>}</span>
+                <input
+                  type="number"
+                  step="any"
+                  value={longitude}
+                  onChange={(e) => setLongitude(e.target.value)}
+                  required={mode === 'CREATE'}
+                  style={inputStyle}
+                />
+              </label>
+              <label style={labelStyle}>
+                <span>Giá từ (VNĐ)</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={priceMin}
+                  onChange={(e) => setPriceMin(e.target.value)}
+                  placeholder="0"
+                  style={inputStyle}
+                />
+              </label>
+              <label style={labelStyle}>
+                <span>Giá đến (VNĐ)</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={priceMax}
+                  onChange={(e) => setPriceMax(e.target.value)}
+                  placeholder="0"
+                  style={inputStyle}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Mô tả & Nguồn */}
+          <div style={{ display: 'grid', gap: 12 }}>
+            <div style={sectionTitleStyle}>Mô tả & Tư liệu bổ sung</div>
+            <label style={labelStyle}>
+              <span>Mô tả địa điểm</span>
+              <textarea
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Điểm nổi bật, khung giờ đẹp nhất hoặc lưu ý khi ghé thăm..."
+                style={{ ...inputStyle, resize: 'vertical' }}
+              />
+            </label>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <label style={labelStyle}>
+                <span>Link ảnh minh họa</span>
+                <input
+                  type="url"
+                  value={imageUrl}
+                  onChange={(e) => setImageUrl(e.target.value)}
+                  placeholder="https://..."
+                  style={inputStyle}
+                />
+              </label>
+              <label style={labelStyle}>
+                <span>Nguồn tham khảo</span>
+                <input
+                  type="url"
+                  value={sourceUrl}
+                  onChange={(e) => setSourceUrl(e.target.value)}
+                  placeholder="https://..."
+                  style={inputStyle}
+                />
+              </label>
+            </div>
+
+            <label style={labelStyle}>
+              <span>Ghi chú gửi kiểm duyệt</span>
+              <textarea
+                rows={2}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder={
+                  mode === 'CREATE'
+                    ? 'Ví dụ: Địa điểm check-in mới ở Sơn Trà...'
+                    : 'Ví dụ: Giá vé vừa cập nhật từ tháng này...'
+                }
+                style={{ ...inputStyle, resize: 'vertical' }}
               />
             </label>
           </div>
+        </form>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            <label style={{ display: 'grid', gap: 4, fontSize: 13, fontWeight: 600 }}>
-              Vĩ độ (Latitude) {mode === 'CREATE' && '*'}
-              <input
-                type="number"
-                step="any"
-                value={latitude}
-                onChange={(e) => setLatitude(e.target.value)}
-                required={mode === 'CREATE'}
-                style={inputStyle}
-              />
-            </label>
-            <label style={{ display: 'grid', gap: 4, fontSize: 13, fontWeight: 600 }}>
-              Kinh độ (Longitude) {mode === 'CREATE' && '*'}
-              <input
-                type="number"
-                step="any"
-                value={longitude}
-                onChange={(e) => setLongitude(e.target.value)}
-                required={mode === 'CREATE'}
-                style={inputStyle}
-              />
-            </label>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            <label style={{ display: 'grid', gap: 4, fontSize: 13, fontWeight: 600 }}>
-              Giá vé tối thiểu (VNĐ)
-              <input
-                type="number"
-                min={0}
-                value={priceMin}
-                onChange={(e) => setPriceMin(e.target.value)}
-                placeholder="0"
-                style={inputStyle}
-              />
-            </label>
-            <label style={{ display: 'grid', gap: 4, fontSize: 13, fontWeight: 600 }}>
-              Giá vé tối đa (VNĐ)
-              <input
-                type="number"
-                min={0}
-                value={priceMax}
-                onChange={(e) => setPriceMax(e.target.value)}
-                placeholder="0"
-                style={inputStyle}
-              />
-            </label>
-          </div>
-
-          <label style={{ display: 'grid', gap: 4, fontSize: 13, fontWeight: 600 }}>
-            Mô tả địa điểm
-            <textarea
-              rows={3}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Mô tả ngắn gọn điểm nổi bật, thời điểm đẹp nhất..."
-              style={{ ...inputStyle, resize: 'vertical' }}
-            />
-          </label>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            <label style={{ display: 'grid', gap: 4, fontSize: 13, fontWeight: 600 }}>
-              Link ảnh minh họa
-              <input
-                type="url"
-                value={imageUrl}
-                onChange={(e) => setImageUrl(e.target.value)}
-                placeholder="https://..."
-                style={inputStyle}
-              />
-            </label>
-            <label style={{ display: 'grid', gap: 4, fontSize: 13, fontWeight: 600 }}>
-              Nguồn tham khảo
-              <input
-                type="url"
-                value={sourceUrl}
-                onChange={(e) => setSourceUrl(e.target.value)}
-                placeholder="https://..."
-                style={inputStyle}
-              />
-            </label>
-          </div>
-
-          <label style={{ display: 'grid', gap: 4, fontSize: 13, fontWeight: 600 }}>
-            Ghi chú / Lý do gửi yêu cầu
-            <textarea
-              rows={2}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder={
-                mode === 'CREATE'
-                  ? 'Ví dụ: Địa điểm check-in mới nổi ở Sơn Trà...'
-                  : 'Ví dụ: Giá vé vừa tăng lên 60.000đ từ tháng này...'
-              }
-              style={{ ...inputStyle, resize: 'vertical' }}
-            />
-          </label>
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
+        {/* Sticky Footer */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 12,
+            padding: '14px 24px',
+            borderTop: '1px solid #f1f5f9',
+            background: '#fafbfc',
+          }}
+        >
+          <span style={{ fontSize: 12, color: '#64748b' }}>
+            Dữ liệu sẽ được đối chiếu trước khi hiển thị
+          </span>
+          <div style={{ display: 'flex', gap: 10 }}>
             <button
               type="button"
               onClick={onClose}
               disabled={submitting}
               style={{
-                padding: '10px 16px',
-                borderRadius: 10,
-                background: '#f1f5f9',
+                padding: '9px 16px',
+                borderRadius: 9,
+                background: '#ffffff',
                 color: '#334155',
-                border: 'none',
+                border: '1px solid #cbd5e1',
+                fontSize: 13,
                 fontWeight: 600,
                 cursor: 'pointer',
               }}
@@ -396,32 +494,56 @@ export function DestinationRequestModal({
             </button>
             <button
               type="submit"
+              form="vista-destination-request-form"
               disabled={submitting}
               style={{
-                padding: '10px 18px',
-                borderRadius: 10,
-                background: '#087fbe',
+                padding: '9px 20px',
+                borderRadius: 9,
+                background: '#0284c7',
                 color: '#ffffff',
                 border: 'none',
-                fontWeight: 700,
+                fontSize: 13,
+                fontWeight: 600,
                 cursor: submitting ? 'not-allowed' : 'pointer',
+                boxShadow: '0 2px 8px rgba(2, 132, 199, 0.25)',
               }}
             >
               {submitting ? 'Đang gửi...' : 'Gửi đề xuất'}
             </button>
           </div>
-        </form>
+        </div>
       </div>
     </div>
   );
 }
 
+const sectionTitleStyle: React.CSSProperties = {
+  fontSize: 13,
+  fontWeight: 600,
+  color: '#0f172a',
+  paddingBottom: 6,
+  borderBottom: '1px solid #f1f5f9',
+};
+
+const labelStyle: React.CSSProperties = {
+  display: 'grid',
+  gap: 5,
+  fontSize: 12.5,
+  fontWeight: 500,
+  color: '#475569',
+  alignContent: 'start',
+};
+
 const inputStyle: React.CSSProperties = {
   width: '100%',
-  padding: '8px 10px',
+  padding: '9px 11px',
   borderRadius: 8,
   border: '1px solid #cbd5e1',
+  background: '#ffffff',
   fontSize: 13.5,
+  fontWeight: 400,
   color: '#0f172a',
   boxSizing: 'border-box',
+  outline: 'none',
+  fontFamily: 'inherit',
 };

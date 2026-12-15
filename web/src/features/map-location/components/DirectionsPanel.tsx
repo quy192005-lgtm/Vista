@@ -31,8 +31,8 @@ interface Props {
   route: RouteResult | null;
 }
 
-function SearchableStopInput({ stop, onChange, destinations, allowGps, onRequestGps, loading, label, focusId }: {
-  stop: PlannerStop; onChange: (value: string) => void; destinations: DestinationMarker[];
+function SearchableStopInput({ stop, onChange, destinations, dropdownDestinations, allowGps, onRequestGps, loading, label, focusId }: {
+  stop: PlannerStop; onChange: (value: string) => void; destinations: DestinationMarker[]; dropdownDestinations: DestinationMarker[];
   allowGps: boolean; onRequestGps: () => void; loading: boolean; label: string; focusId: string | null;
 }) {
   const [open, setOpen] = useState(false);
@@ -44,7 +44,7 @@ function SearchableStopInput({ stop, onChange, destinations, allowGps, onRequest
   const listId = useId();
   const selected = destinations.find((destination) => destination.id === stop.placeId);
   const selectedText = stop.placeId === 'gps' ? 'Vị trí của bạn' : selected ? selected.name + ' · ' + selected.province : '';
-  const filtered = useMemo(() => destinations.filter((destination) => normalize(destination.name + ' ' + destination.province + ' ' + destination.category).includes(normalize(draft ?? ''))).slice(0, 35), [destinations, draft]);
+  const filtered = useMemo(() => dropdownDestinations.filter((destination) => normalize(destination.name + ' ' + destination.province + ' ' + destination.category).includes(normalize(draft ?? ''))).slice(0, 35), [dropdownDestinations, draft]);
   const options = [...(allowGps ? [{ id: 'gps', name: 'Vị trí của bạn', meta: 'Dùng vị trí thực của thiết bị' }] : []), ...filtered.map((destination) => ({ id: destination.id, name: destination.name, meta: destination.province + ' · ' + destination.category }))];
   const choose = (id: string) => {
     onChange(id); setDraft(null); setOpen(false);
@@ -121,6 +121,28 @@ export function DirectionsPanel(props: Props) {
   const dragged = useRef<string | null>(null);
   const update = (id: string, placeId: string) => props.onStopsChange(stops.map((stop) => stop.id === id ? { ...stop, placeId } : stop));
   const reorder = (id: string, target: number) => { props.onStopsChange(moveStop(stops, id, target)); setFocusId(null); };
+  const selectedProvince = props.selectedProvince ?? 'all';
+  const scopedDestinations = useMemo(
+    () =>
+      selectedProvince === 'all'
+        ? destinations
+        : destinations.filter((d) => normalize(d.province).includes(normalize(selectedProvince))),
+    [destinations, selectedProvince]
+  );
+  const handleProvinceSelect = (nextProvince: string) => {
+    props.onProvinceChange?.(nextProvince);
+    if (nextProvince !== 'all') {
+      const targetNorm = normalize(nextProvince);
+      const nextStops = stops.map((s) => {
+        if (!s.placeId || s.placeId === 'gps') return s;
+        const matched = destinations.find((d) => d.id === s.placeId);
+        return matched && normalize(matched.province).includes(targetNorm) ? s : { ...s, placeId: '' };
+      });
+      if (nextStops.some((s, i) => s.placeId !== stops[i]?.placeId)) {
+        props.onStopsChange(nextStops);
+      }
+    }
+  };
   const valid = stops.every((stop, index) => stop.placeId === 'gps' ? index === 0 && Boolean(props.coords) && props.gpsStatus !== 'requesting' : destinations.some((destination) => destination.id === stop.placeId));
   return <section className={styles.panel} aria-label="Lên lịch trình VISTA">
     <header className={styles.heading}><div><h2>Lộ trình của bạn</h2><p>Đi qua các điểm theo thứ tự đã chọn</p></div><button type="button" className={styles.close} onClick={props.onClose} aria-label="Thu gọn lộ trình"><IconClose size={18} /></button></header>
@@ -130,7 +152,7 @@ export function DirectionsPanel(props: Props) {
         <button type="button" aria-pressed={mode === 'WALKING'} onClick={() => props.onMode('WALKING')}><IconWalk size={18} /> Đi bộ</button>
       </div>
       <label className={styles.scopeBar}>Khu vực
-        <select value={props.selectedProvince ?? 'all'} onChange={(event) => props.onProvinceChange?.(event.target.value)}>
+        <select value={selectedProvince} onChange={(event) => handleProvinceSelect(event.target.value)}>
           <option value="all">Toàn quốc</option>{REGIONS_PROVINCES.flatMap((region) => region.provinces).filter((province) => destinations.some((destination) => normalize(destination.province).includes(normalize(province)))).map((province) => <option key={province}>{province}</option>)}
         </select>
       </label>
@@ -146,7 +168,7 @@ export function DirectionsPanel(props: Props) {
                 onDragStart={(event) => { dragged.current = stop.id; event.dataTransfer.setData('text/plain', stop.id); }} onDragEnd={() => { dragged.current = null; }}
                 onKeyDown={(event) => { if (event.altKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) { event.preventDefault(); reorder(stop.id, index + (event.key === 'ArrowUp' ? -1 : 1)); } }}><GripVertical size={16} /></button>}</div>
               <div className={styles.stopIcon} aria-hidden="true">{last ? <IconPin size={22} className={styles.destinationPin} /> : <span className={styles.stopCircle} />}{!last && <span className={styles.connector} />}</div>
-              <SearchableStopInput stop={stop} label={role} destinations={destinations} allowGps={index === 0} onChange={(value) => update(stop.id, value)} onRequestGps={props.onRequestGps} loading={index === 0 && stop.placeId === 'gps' && props.gpsStatus === 'requesting'} focusId={focusId} />
+              <SearchableStopInput stop={stop} label={role} destinations={destinations} dropdownDestinations={scopedDestinations} allowGps={index === 0} onChange={(value) => update(stop.id, value)} onRequestGps={props.onRequestGps} loading={index === 0 && stop.placeId === 'gps' && props.gpsStatus === 'requesting'} focusId={focusId} />
               <div className={styles.reorder}>{index > 0 && <>
                 <button type="button" disabled={index === 1} aria-label={'Di chuyển ' + role.toLowerCase() + ' lên'} onClick={() => reorder(stop.id, index - 1)}><ArrowUp size={13} /></button>
                 <button type="button" disabled={last} aria-label={'Di chuyển ' + role.toLowerCase() + ' xuống'} onClick={() => reorder(stop.id, index + 1)}><ArrowDown size={13} /></button>

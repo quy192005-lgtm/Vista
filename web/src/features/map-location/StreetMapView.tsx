@@ -206,10 +206,24 @@ export function MapViewAdapter(props: MapViewAdapterProps) {
     }
   }, [props.cameraTarget, status]);
 
-  // Markers with screen-space clustering so pins never overlap into a cluttered pile
+  // Markers: each destination stays pinned at its exact [lng, lat] with bottom-tip anchor
   useEffect(() => {
     const map = mapRef.current;
     if (!map || status !== 'ready' || props.hideDestinationMarkers) return;
+
+    const getCategoryPinColor = (category: string): string => {
+      const c = (category || '').toLowerCase();
+      if (c.includes('biển') || c.includes('thiên nhiên') || c.includes('núi') || c.includes('công viên')) {
+        return '#059669'; // Emerald
+      }
+      if (c.includes('ẩm thực') || c.includes('cà phê') || c.includes('ăn') || c.includes('chợ')) {
+        return '#D97706'; // Amber
+      }
+      if (c.includes('bảo tàng') || c.includes('di tích') || c.includes('chùa') || c.includes('văn hóa')) {
+        return '#4F46E5'; // Indigo
+      }
+      return '#0284C7'; // VISTA Blue
+    };
 
     const filteredDests = destinations.filter(
       (destination) =>
@@ -218,137 +232,42 @@ export function MapViewAdapter(props: MapViewAdapterProps) {
         )
     );
 
-    let activeMarkers: maplibre.Marker[] = [];
-    let rafId: number | null = null;
+    const markers = filteredDests.map((destination) => {
+      const isSelected = destination.id === props.selectedDestinationId;
+      const pinColor = isSelected ? '#0284C7' : getCategoryPinColor(destination.category);
 
-    const clearMarkers = () => {
-      activeMarkers.forEach((m) => m.remove());
-      activeMarkers = [];
-    };
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `${styles.marker} ${isSelected ? styles.selectedMarker : ''}`;
+      button.setAttribute('aria-label', destination.name);
+      button.title = `${destination.name} (${destination.province} · ${destination.category})`;
 
-    const renderMarkers = () => {
-      clearMarkers();
-      const zoom = map.getZoom();
-      const clusterRadiusPx = zoom >= 16 ? 0 : zoom >= 14.5 ? 30 : zoom >= 12.5 ? 42 : 50;
+      // Crisp SVG teardrop pin whose bottom tip sits pixel-exact on [lng, lat]
+      button.innerHTML = isSelected
+        ? `<svg class="${styles.pinSvg}" viewBox="0 0 28 36" width="28" height="36" aria-hidden="true">
+            <path d="M14 1C6.82 1 1 6.82 1 14c0 9.75 13 21 13 21s13-11.25 13-21C27 6.82 21.18 1 14 1z" fill="${pinColor}" stroke="#ffffff" stroke-width="2.2"/>
+            <circle cx="14" cy="14" r="5" fill="#ffffff"/>
+          </svg>`
+        : `<svg class="${styles.pinSvg}" viewBox="0 0 20 26" width="20" height="26" aria-hidden="true">
+            <path d="M10 1C5.03 1 1 5.03 1 10c0 6.75 9 15 9 15s9-8.25 9-15c0-4.97-4.03-9-9-9z" fill="${pinColor}" stroke="#ffffff" stroke-width="1.8"/>
+            <circle cx="10" cy="10" r="3.4" fill="#ffffff"/>
+          </svg>`;
 
-      const selectedDest = filteredDests.find((d) => d.id === props.selectedDestinationId) || null;
-      const others = filteredDests.filter((d) => d.id !== props.selectedDestinationId);
-
-      type ClusterBucket = {
-        px: number;
-        py: number;
-        items: typeof filteredDests;
-      };
-      const buckets: ClusterBucket[] = [];
-
-      if (clusterRadiusPx <= 0) {
-        others.forEach((d) => {
-          const pt = map.project([d.longitude, d.latitude]);
-          buckets.push({ px: pt.x, py: pt.y, items: [d] });
-        });
-      } else {
-        const r2 = clusterRadiusPx * clusterRadiusPx;
-        for (const d of others) {
-          const pt = map.project([d.longitude, d.latitude]);
-          let matched: ClusterBucket | null = null;
-          for (const b of buckets) {
-            const dx = pt.x - b.px;
-            const dy = pt.y - b.py;
-            if (dx * dx + dy * dy <= r2) {
-              matched = b;
-              break;
-            }
-          }
-          if (matched) {
-            const n = matched.items.length;
-            matched.px = (matched.px * n + pt.x) / (n + 1);
-            matched.py = (matched.py * n + pt.y) / (n + 1);
-            matched.items.push(d);
-          } else {
-            buckets.push({ px: pt.x, py: pt.y, items: [d] });
-          }
-        }
+      if (isSelected) {
+        const label = document.createElement('span');
+        label.className = styles.markerLabelBubble;
+        label.textContent = destination.name;
+        button.appendChild(label);
       }
 
-      const createSingleMarker = (destination: (typeof filteredDests)[number], isSelected: boolean) => {
-        const host = document.createElement('div');
-        host.className = styles.markerHost;
-
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = `${styles.marker} ${isSelected ? styles.selectedMarker : ''}`;
-        button.setAttribute('aria-label', destination.name);
-        button.title = `${destination.name} (${destination.province} · ${destination.category})`;
-
-        const icon = document.createElement('span');
-        icon.className = styles.markerIcon;
-        icon.textContent = getCategoryGlyph(destination.category);
-        button.appendChild(icon);
-
-        if (isSelected) {
-          const label = document.createElement('span');
-          label.className = styles.markerLabelBubble;
-          label.textContent = destination.name;
-          button.appendChild(label);
-        }
-
-        button.addEventListener('click', () => select(destination));
-        host.appendChild(button);
-        return new maplibre.Marker({ element: host, anchor: 'center' })
-          .setLngLat([destination.longitude, destination.latitude])
-          .addTo(map);
-      };
-
-      for (const b of buckets) {
-        if (b.items.length === 1) {
-          activeMarkers.push(createSingleMarker(b.items[0], false));
-        } else {
-          const avgLng = b.items.reduce((s, d) => s + d.longitude, 0) / b.items.length;
-          const avgLat = b.items.reduce((s, d) => s + d.latitude, 0) / b.items.length;
-          const host = document.createElement('div');
-          host.className = styles.markerHost;
-
-          const clusterBtn = document.createElement('button');
-          clusterBtn.type = 'button';
-          clusterBtn.className = styles.clusterMarker;
-          clusterBtn.textContent = String(b.items.length);
-          clusterBtn.title = `${b.items.length} địa điểm gần nhau — bấm để phóng to`;
-          clusterBtn.setAttribute('aria-label', `Cụm ${b.items.length} địa điểm`);
-          clusterBtn.addEventListener('click', () => {
-            map.easeTo({
-              center: [avgLng, avgLat],
-              zoom: Math.min(16.5, map.getZoom() + 2),
-              duration: 450,
-            });
-          });
-          host.appendChild(clusterBtn);
-          activeMarkers.push(
-            new maplibre.Marker({ element: host, anchor: 'center' })
-              .setLngLat([avgLng, avgLat])
-              .addTo(map)
-          );
-        }
-      }
-
-      if (selectedDest) {
-        activeMarkers.push(createSingleMarker(selectedDest, true));
-      }
-    };
-
-    const scheduleRender = () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(renderMarkers);
-    };
-
-    renderMarkers();
-    map.on('zoomend', scheduleRender);
-    map.on('moveend', scheduleRender);
+      button.addEventListener('click', () => select(destination));
+      return new maplibre.Marker({ element: button, anchor: 'bottom' })
+        .setLngLat([destination.longitude, destination.latitude])
+        .addTo(map);
+    });
 
     return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      map.off('zoomend', scheduleRender);
-      map.off('moveend', scheduleRender);
-      clearMarkers();
+      markers.forEach((marker) => marker.remove());
     };
   }, [destinations, props.selectedDestinationId, props.routeStops, props.hideDestinationMarkers, status, attempt, mapType]);
 

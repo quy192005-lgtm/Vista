@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useId, useEffect } from 'react';
+import React, { useState, useId, useEffect, useMemo } from 'react';
 import styles from './planner-setup.module.css';
 import {
   MapPin,
@@ -161,7 +161,21 @@ export function PlannerSetupView({
   const [destFilter, setDestFilter] = useState('');
   const [showChildInput, setShowChildInput] = useState(false);
   const [childCount, setChildCount] = useState(0);
-  const [activeQuickDate, setActiveQuickDate] = useState<'today' | 'tomorrow' | 'weekend'>('weekend');
+  const computedQuickDate = useMemo(() => {
+    const todayD = new Date();
+    const tmrD = new Date(todayD);
+    tmrD.setDate(todayD.getDate() + 1);
+    const toIso = (dt: Date) =>
+      `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    const dow = todayD.getDay();
+    const daysToSat = dow === 6 ? 7 : 6 - dow;
+    const wkD = new Date(todayD);
+    wkD.setDate(todayD.getDate() + daysToSat);
+    if (startDate === toIso(todayD)) return 'today';
+    if (startDate === toIso(tmrD)) return 'tomorrow';
+    if (startDate === toIso(wkD)) return 'weekend';
+    return null;
+  }, [startDate]);
   const [showAllSavedTrips, setShowAllSavedTrips] = useState(false);
   const [previewTemplate, setPreviewTemplate] = useState<CuratedTemplateItem | null>(null);
   const dateInputId = useId();
@@ -217,7 +231,6 @@ export function PlannerSetupView({
 
   // Quick date presets
   const setQuickDate = (preset: 'today' | 'tomorrow' | 'weekend') => {
-    setActiveQuickDate(preset);
     const today = new Date();
     if (preset === 'today') {
       onChangeStartDate(formatLocalIso(today));
@@ -548,13 +561,13 @@ export function PlannerSetupView({
               <span style={{ fontSize: '11px', color: '#64748B' }}>Dương lịch 2026</span>
             </div>
 
-            <div className={styles.datePaxGrid}>
+            <div className={styles.datePaxGrid} style={{ alignItems: 'start' }}>
               {/* Departure date */}
-              <div>
-                <label className={styles.fieldLabelSmall} htmlFor={dateInputId}>Ngày khởi hành</label>
-                <div className={styles.dateInputBox}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Calendar size={15} color="#0088CC" />
+              <div style={{ display: 'flex', flexDirection: 'column', margin: 0, padding: 0 }}>
+                <span className={styles.fieldLabelSmall}>Ngày khởi hành</span>
+                <div className={styles.dateInputBox} style={{ position: 'relative' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, minWidth: 0 }}>
+                    <Calendar size={15} color="#0284C7" style={{ flexShrink: 0 }} />
                     <input
                       id={dateInputId}
                       type="date"
@@ -568,39 +581,31 @@ export function PlannerSetupView({
                         }
                         onChangeStartDate(val);
                       }}
-                      style={{
-                        border: 'none',
-                        outline: 'none',
-                        fontSize: '12.5px',
-                        fontWeight: 600,
-                        color: '#0F172A',
-                        background: 'transparent',
-                        cursor: 'pointer',
-                      }}
+                      className={styles.dateNativeInput}
                     />
                   </div>
-                  <span style={{ fontSize: '11px', color: '#64748B' }}>
-                    {startDate ? new Date(startDate).toLocaleDateString('vi-VN', { weekday: 'short' }) : 'Thứ ba'}
+                  <span style={{ fontSize: '11px', fontWeight: 600, color: '#475569', background: '#F1F5F9', padding: '3px 8px', borderRadius: '6px', whiteSpace: 'nowrap', pointerEvents: 'none' }}>
+                    {startDate ? new Date(`${startDate}T00:00:00`).toLocaleDateString('vi-VN', { weekday: 'short' }) : 'Hôm nay'}
                   </span>
                 </div>
                 <div className={styles.dateQuickRow}>
                   <button
                     type="button"
-                    className={`${styles.dateQuickBtn} ${activeQuickDate === 'today' ? styles.dateQuickBtnActive : ''}`}
+                    className={`${styles.dateQuickBtn} ${computedQuickDate === 'today' ? styles.dateQuickBtnActive : ''}`}
                     onClick={() => setQuickDate('today')}
                   >
                     Hôm nay
                   </button>
                   <button
                     type="button"
-                    className={`${styles.dateQuickBtn} ${activeQuickDate === 'tomorrow' ? styles.dateQuickBtnActive : ''}`}
+                    className={`${styles.dateQuickBtn} ${computedQuickDate === 'tomorrow' ? styles.dateQuickBtnActive : ''}`}
                     onClick={() => setQuickDate('tomorrow')}
                   >
                     Ngày mai
                   </button>
                   <button
                     type="button"
-                    className={`${styles.dateQuickBtn} ${activeQuickDate === 'weekend' ? styles.dateQuickBtnActive : ''}`}
+                    className={`${styles.dateQuickBtn} ${computedQuickDate === 'weekend' ? styles.dateQuickBtnActive : ''}`}
                     onClick={() => setQuickDate('weekend')}
                   >
                     Cuối tuần này
@@ -609,16 +614,16 @@ export function PlannerSetupView({
               </div>
 
               {/* Group size */}
-              <div>
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
                 <span className={styles.fieldLabelSmall}>Số lượng thành viên</span>
                 <div className={styles.paxStepperBox}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Users size={15} color="#0088CC" />
-                    <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A' }}>
-                      {peopleCount} người lớn
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <Users size={15} color="#0284C7" />
+                    <span style={{ fontSize: '13px', fontWeight: 600, color: '#0F172A' }}>
+                      {peopleCount} người lớn{childCount > 0 ? ` · ${childCount} trẻ em` : ''}
                     </span>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                     <button
                       type="button"
                       className={styles.stepperBtn}
@@ -638,30 +643,30 @@ export function PlannerSetupView({
                     </button>
                   </div>
                 </div>
-                <div style={{ marginTop: '5px', fontSize: '11px', color: '#64748B' }}>
-                  Có trẻ em hoặc em bé?{' '}
+                <div style={{ marginTop: '6px', minHeight: '24px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', color: '#64748B' }}>
+                  <span>Đi cùng trẻ em?</span>
                   {!showChildInput ? (
                     <button
                       type="button"
                       onClick={() => setShowChildInput(true)}
-                      style={{ color: '#0088CC', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}
+                      style={{ color: '#0284C7', background: '#F0F9FF', border: '1px solid #BAE6FD', borderRadius: '999px', padding: '2px 9px', cursor: 'pointer', fontSize: '11px', fontWeight: 600 }}
                     >
                       + Thêm trẻ
                     </button>
                   ) : (
-                    <span style={{ color: '#0088CC', fontWeight: 600 }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#0284C7', fontWeight: 600 }}>
                       <button
                         type="button"
                         onClick={() => setChildCount(Math.max(0, childCount - 1))}
-                        style={{ padding: '0 4px', border: 'none', background: '#F1F5F9', cursor: 'pointer', borderRadius: '3px' }}
+                        style={{ width: '20px', height: '20px', border: '1px solid #CBD5E1', background: '#FFFFFF', cursor: 'pointer', borderRadius: '5px', fontWeight: 700 }}
                       >
                         -
-                      </button>{' '}
-                      {childCount} trẻ em{' '}
+                      </button>
+                      <span>{childCount} trẻ</span>
                       <button
                         type="button"
                         onClick={() => setChildCount(childCount + 1)}
-                        style={{ padding: '0 4px', border: 'none', background: '#F1F5F9', cursor: 'pointer', borderRadius: '3px' }}
+                        style={{ width: '20px', height: '20px', border: '1px solid #CBD5E1', background: '#FFFFFF', cursor: 'pointer', borderRadius: '5px', fontWeight: 700 }}
                       >
                         +
                       </button>
@@ -710,13 +715,12 @@ export function PlannerSetupView({
               >
                 <div className={styles.tierTitle}>
                   <span>Tiết kiệm</span>
-                  <span style={{ fontSize: '12px' }}>🏷️</span>
                 </div>
                 <div className={budgetTier === 'BUDGET' ? styles.tierPrice : styles.tierPriceMuted}>
-                  ~600k <span style={{ fontSize: '10.5px', fontWeight: 500, color: '#64748B' }}>/người/ngày</span>
+                  ~600k <span style={{ fontSize: '11px', fontWeight: 500, color: '#64748B' }}>/người/ngày</span>
                 </div>
                 <div className={styles.tierDesc}>
-                  Homestay ấm cúng, quán ăn bình dân chuẩn vị.
+                  Homestay ấm cúng, quán ăn bản địa chuẩn vị.
                 </div>
               </div>
 
@@ -725,16 +729,17 @@ export function PlannerSetupView({
                 className={`${styles.tierCard} ${budgetTier === 'STANDARD' ? styles.tierCardActive : ''}`}
                 onClick={() => onChangeBudgetTier('STANDARD')}
               >
-                <span className={styles.tierBadgePop}>Phổ biến nhất</span>
                 <div className={styles.tierTitle}>
                   <span>Tiêu chuẩn</span>
-                  <span style={{ fontSize: '12px' }}>✨</span>
+                  <span style={{ fontSize: '10px', fontWeight: 700, color: '#0284C7', background: '#E0F2FE', padding: '2px 8px', borderRadius: '999px' }}>
+                    Phổ biến
+                  </span>
                 </div>
                 <div className={budgetTier === 'STANDARD' ? styles.tierPrice : styles.tierPriceMuted}>
-                  ~1.2tr <span style={{ fontSize: '10.5px', fontWeight: 500, color: '#64748B' }}>/người/ngày</span>
+                  ~1.2tr <span style={{ fontSize: '11px', fontWeight: 500, color: '#64748B' }}>/người/ngày</span>
                 </div>
                 <div className={styles.tierDesc}>
-                  Khách sạn 3-4 sao, nhà hàng đặc sản nổi tiếng.
+                  Khách sạn 3–4 sao, nhà hàng đặc sản nổi tiếng.
                 </div>
               </div>
 
@@ -745,19 +750,18 @@ export function PlannerSetupView({
               >
                 <div className={styles.tierTitle}>
                   <span>Cao cấp</span>
-                  <span style={{ fontSize: '12px' }}>💎</span>
                 </div>
                 <div className={budgetTier === 'LUXURY' ? styles.tierPrice : styles.tierPriceMuted}>
-                  ~2.5tr+ <span style={{ fontSize: '10.5px', fontWeight: 500, color: '#64748B' }}>/người/ngày</span>
+                  ~2.5tr+ <span style={{ fontSize: '11px', fontWeight: 500, color: '#64748B' }}>/người/ngày</span>
                 </div>
                 <div className={styles.tierDesc}>
-                  Resort 4-5 sao, ẩm thực Fine Dining sang trọng.
+                  Resort 4–5 sao, ẩm thực Fine Dining sang trọng.
                 </div>
               </div>
             </div>
 
             {/* Travel Pace */}
-            <div style={{ marginTop: '2px' }}>
+            <div style={{ marginTop: '4px' }}>
               <span className={styles.fieldLabelSmall}>Nhịp độ tham quan</span>
               <div className={styles.paceRowGrid}>
                 <button
@@ -765,21 +769,24 @@ export function PlannerSetupView({
                   className={`${styles.paceBtn} ${travelPace === 'RELAXED' ? styles.paceBtnActive : ''}`}
                   onClick={() => onChangeTravelPace('RELAXED')}
                 >
-                  🐢 Thư thả <span style={{ fontSize: '10px', color: '#64748B', display: 'block', fontWeight: 400 }}>(1-2 điểm/buổi)</span>
+                  <span style={{ fontWeight: 700, color: travelPace === 'RELAXED' ? '#0284C7' : '#0F172A' }}>Thư thả</span>
+                  <span style={{ fontSize: '11px', color: '#64748B', fontWeight: 400 }}>1–2 điểm/buổi</span>
                 </button>
                 <button
                   type="button"
                   className={`${styles.paceBtn} ${travelPace === 'MODERATE' ? styles.paceBtnActive : ''}`}
                   onClick={() => onChangeTravelPace('MODERATE')}
                 >
-                  ⚡ Cân bằng <span style={{ fontSize: '10px', color: '#0088CC', display: 'block', fontWeight: 700 }}>(Đề xuất VISTA AI)</span>
+                  <span style={{ fontWeight: 700, color: travelPace === 'MODERATE' ? '#0284C7' : '#0F172A' }}>Cân bằng</span>
+                  <span style={{ fontSize: '11px', color: travelPace === 'MODERATE' ? '#0284C7' : '#64748B', fontWeight: 500 }}>Khuyên dùng · 2–3 điểm</span>
                 </button>
                 <button
                   type="button"
                   className={`${styles.paceBtn} ${travelPace === 'INTENSIVE' ? styles.paceBtnActive : ''}`}
                   onClick={() => onChangeTravelPace('INTENSIVE')}
                 >
-                  🚀 Dày đặc <span style={{ fontSize: '10px', color: '#64748B', display: 'block', fontWeight: 400 }}>(Trải nghiệm tối đa)</span>
+                  <span style={{ fontWeight: 700, color: travelPace === 'INTENSIVE' ? '#0284C7' : '#0F172A' }}>Dày đặc</span>
+                  <span style={{ fontSize: '11px', color: '#64748B', fontWeight: 400 }}>Trải nghiệm tối đa</span>
                 </button>
               </div>
             </div>
