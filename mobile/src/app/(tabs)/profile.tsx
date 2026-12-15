@@ -357,12 +357,12 @@ export default function ProfileRoute() {
                     </View>
                   </View>
                   <AppText style={styles.destName}>{title}</AppText>
-                  {req.provinceName && (
+                  {Boolean(req.provinceName) && (
                     <AppText style={{ fontSize: 12.5, color: '#64748b' }}>
                       📍 {req.provinceName} {req.categoryName ? `· ${req.categoryName}` : ''}
                     </AppText>
                   )}
-                  {req.note && (
+                  {Boolean(req.note) && (
                     <AppText style={{ fontSize: 12.5, color: '#334155' }}>
                       Ghi chú: {req.note}
                     </AppText>

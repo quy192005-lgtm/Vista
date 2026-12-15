@@ -242,13 +242,13 @@ function Thread({
           <AppText>{new Date(item.createdAt).toLocaleString('vi-VN')}</AppText>
         </View>
       </View>
-      {item.replyToAuthor && (
-        <AppText>Trả lời {item.replyToAuthor.displayName}</AppText>
+      {Boolean(item.replyToAuthor) && (
+        <AppText>Trả lời {item.replyToAuthor?.displayName}</AppText>
       )}
       <AppText>{item.deleted ? 'Bình luận đã bị xóa' : item.body}</AppText>
       {!item.deleted && (
         <View style={styles.actions}>
-          {userId && !root.deleted && (
+          {Boolean(userId) && !root.deleted && (
             <AppButton
               label="Trả lời"
               variant="secondary"

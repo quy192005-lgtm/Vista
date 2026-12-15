@@ -409,7 +409,7 @@ export function PlacePicker({
                 accessibilityLabel="Đang tải địa điểm"
               />
             )}
-            {search.error && (
+            {Boolean(search.error) && (
               <>
                 <AppText style={ui.muted} accessibilityLiveRegion="polite">
                   Không tải được địa điểm. Vui lòng thử lại.
