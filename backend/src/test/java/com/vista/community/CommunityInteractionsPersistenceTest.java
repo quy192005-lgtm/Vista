@@ -84,7 +84,10 @@ class CommunityInteractionsPersistenceTest {
             new ClassPathResource("db/migration/V202610171200__baseline_schema.sql"),
             new ClassPathResource("db/migration/V202611100900__tv5_community_week3.sql"),
             new ClassPathResource("db/migration/V202611111100__community_post_likes.sql"),
-            new ClassPathResource("db/migration/V202611131200__community_threads_feelings.sql"))
+            new ClassPathResource("db/migration/V202611131200__community_threads_feelings.sql"),
+            new ClassPathResource(
+                "db/migration/V202612151000__community_categories_saves_follows.sql"),
+            new ClassPathResource("db/migration/V202612151100__community_post_reactions.sql"))
         .populate(connection);
     db.update(
         "INSERT INTO users(id,email,password_hash,display_name) VALUES (?,?,?,?)",

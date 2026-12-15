@@ -55,14 +55,15 @@ class CommunityInteractionsControllerTest {
   @Test
   @WithMockUser
   void likeUsesAuthenticatedAccountAndReturnsPersistedState() throws Exception {
-    when(service.setLiked(userId, postId, true)).thenReturn(new PostLike(postId, true, 2));
+    when(service.setLiked(userId, postId, true, "LIKE"))
+        .thenReturn(new PostLike(postId, true, 2));
     mvc.perform(
             put("/api/v1/posts/{id}/like", postId)
                 .header("X-User-Id", UUID.randomUUID().toString()))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.liked").value(true))
         .andExpect(jsonPath("$.likeCount").value(2));
-    verify(service).setLiked(userId, postId, true);
+    verify(service).setLiked(userId, postId, true, "LIKE");
   }
 
   @Test
