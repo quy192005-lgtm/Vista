@@ -156,7 +156,7 @@ const CATEGORY_IMAGE_MAP: Record<string, string[]> = {
   ],
   'Di tích & Văn hóa': [
     'https://images.unsplash.com/photo-1583417319070-4a69db38a482?auto=format&fit=crop&w=800&q=80',
-    'https://images.unsplash.com/photo-1599707367072-cd6ada2bc375?auto=format&fit=crop&w=800&q=80',
+    '/destinations/dest-56d0da98.webp',
     'https://images.unsplash.com/photo-1548013146-72479768bada?auto=format&fit=crop&w=800&q=80',
   ],
   'Trải nghiệm & Khám phá': [
@@ -1535,10 +1535,8 @@ export default function TripDetailPage() {
         }
         const hasPlannerActivities = Array.isArray(plannerItinerary) && plannerItinerary.some((d) => Array.isArray(d.activities) && d.activities.length > 0);
 
-        // Tự động nạp lịch trình mẫu đặc trưng theo điểm đến nếu chưa có lộ trình
-        const sampleItinerary = getSampleItineraryForDestination(dest, serverTrip.startDate);
-
-        // SSOT Priority: hasMappedActivities > hasFullActivities > hasPersistedActivities > hasPlannerActivities > sampleItinerary
+        // SSOT Priority: hasMappedActivities > hasFullActivities > hasPersistedActivities > hasPlannerActivities
+        // Không tự động sinh lịch trình mẫu khi người dùng tạo chuyến trống
         let itinerary: DayPlanItem[] = [];
         if (hasMappedActivities) {
           itinerary = mappedDays;
@@ -1548,32 +1546,14 @@ export default function TripDetailPage() {
           itinerary = persistedItinerary;
         } else if (hasPlannerActivities && plannerItinerary) {
           itinerary = plannerItinerary;
-        } else if (sampleItinerary && sampleItinerary.length > 0) {
-          itinerary = sampleItinerary;
+        } else if (mappedDays.length > 0) {
+          itinerary = mappedDays;
         }
 
-        // Lưu vào cache localStorage và đồng bộ lên backend database nếu backend chưa có activities
         if (itinerary.length > 0) {
           try {
             localStorage.setItem(`vista_trip_itinerary_${tripId}`, JSON.stringify(itinerary));
           } catch {}
-
-          if (!hasMappedActivities && !hasFullActivities) {
-            try {
-              const mergeDays: MergeItineraryDay[] = itinerary.map((d) => ({
-                dayNumber: d.dayNumber,
-                activities: (d.activities || []).map((a, idx) => ({
-                  customStopName: a.title,
-                  note: a.description,
-                  startTime: a.timeSlot?.includes('–') ? a.timeSlot.split('–')[0].trim() : '08:00',
-                  endTime: a.timeSlot?.includes('–') ? a.timeSlot.split('–')[1].trim() : '11:30',
-                  sortOrder: a.sortOrder || idx + 1,
-                  source: 'AI_GEMINI' as const,
-                })),
-              }));
-              mergeTripItinerary(tripId, mergeDays).catch(() => {});
-            } catch {}
-          }
         }
 
         let computedDurationBadge = '1 ngày';
@@ -1922,6 +1902,39 @@ export default function TripDetailPage() {
   };
 
   // Nạp nhanh lộ trình mẫu kèm ảnh minh họa vào PostgreSQL Backend cho chuyến đi hiện tại
+  const handleLocalStopImagePick = (file: File | undefined, onLoaded: (url: string) => void) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('⚠️ Vui lòng chọn tệp hình ảnh (JPG, PNG, WebP).');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = typeof reader.result === 'string' ? reader.result : '';
+      if (!raw) return;
+      const img = new window.Image();
+      img.onload = () => {
+        const maxW = 960;
+        const scale = img.width > maxW ? maxW / img.width : 1;
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, w, h);
+          onLoaded(canvas.toDataURL('image/jpeg', 0.82));
+        } else {
+          onLoaded(raw);
+        }
+      };
+      img.onerror = () => onLoaded(raw);
+      img.src = raw;
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleSeedSampleItinerary = async () => {
     if (!trip || isSeedingSampleItinerary) return;
     const isUuidTrip = Boolean(
@@ -3044,54 +3057,35 @@ export default function TripDetailPage() {
   if (accessDenied || (tripId && tripId.includes('private'))) {
     return (
       <div className={styles.tripDetailPage}>
-        <div className={styles.container} style={{ paddingTop: '60px', textAlign: 'center', maxWidth: '640px', margin: '0 auto' }}>
-          <div style={{ background: '#FFFFFF', border: '1.5px solid #FECACA', borderRadius: '24px', padding: '40px 32px', boxShadow: '0 10px 32px rgba(239, 68, 68, 0.08)' }}>
-            <div style={{ fontSize: '52px', marginBottom: '12px' }}>🔒</div>
-            <span style={{ display: 'inline-block', background: '#FEE2E2', color: '#DC2626', fontWeight: 800, fontSize: '12px', padding: '5px 14px', borderRadius: '999px', marginBottom: '14px', letterSpacing: '0.05em' }}>
-              CHUYẾN ĐI RIÊNG TƯ
-            </span>
-            <h2 style={{ fontSize: '22px', fontWeight: 800, color: '#0F172A', margin: '0 0 10px 0' }}>
-              Bạn không có quyền truy cập chuyến đi này
+        <div className={styles.container} style={{ paddingTop: '64px', textAlign: 'center', maxWidth: '520px', margin: '0 auto' }}>
+          <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '20px', padding: '36px 28px', boxShadow: '0 10px 30px rgba(15, 23, 42, 0.06)' }}>
+            <div style={{ width: '52px', height: '52px', margin: '0 auto 14px', borderRadius: '14px', background: '#FEF2F2', color: '#DC2626', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '24px' }}>
+              🔒
+            </div>
+            <h2 style={{ fontSize: '20px', fontWeight: 700, color: '#0F172A', margin: '0 0 8px 0' }}>
+              Không có quyền truy cập chuyến đi này
             </h2>
-            <p style={{ color: '#475569', fontSize: '14.5px', lineHeight: '1.6', margin: '0 0 24px 0' }}>
-              Chuyến đi này đang được đặt ở chế độ <strong>Riêng tư</strong>. Chỉ trưởng nhóm và những thành viên được mời mới có thể xem lịch trình và thông tin chi tiết.
+            <p style={{ color: '#64748B', fontSize: '14px', lineHeight: '1.6', margin: '0 0 24px 0' }}>
+              Chuyến đi đang ở chế độ riêng tư hoặc tài khoản hiện tại của bạn chưa phải là thành viên của nhóm.
             </p>
 
-            <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
               <Link
                 href="/trips"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '8px',
-                  padding: '11px 22px',
+                  padding: '10px 20px',
                   background: '#0284C7',
                   color: '#FFFFFF',
-                  borderRadius: '12px',
-                  fontWeight: 700,
+                  borderRadius: '10px',
+                  fontWeight: 600,
                   fontSize: '13.5px',
                   textDecoration: 'none',
                 }}
               >
-                <span>← Quay lại danh sách chuyến đi</span>
-              </Link>
-              <Link
-                href="/discover"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  padding: '11px 18px',
-                  background: '#F8FAFC',
-                  color: '#475569',
-                  border: '1px solid #CBD5E1',
-                  borderRadius: '12px',
-                  fontWeight: 700,
-                  fontSize: '13.5px',
-                  textDecoration: 'none',
-                }}
-              >
-                <span>Khám phá điểm đến</span>
+                <span>← Danh sách chuyến đi của tôi</span>
               </Link>
             </div>
           </div>
@@ -5603,23 +5597,50 @@ export default function TripDetailPage() {
 
                 <div>
                   <label style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>
-                    Link ảnh (tùy chọn)
+                    Ảnh điểm dừng (tùy chọn)
                   </label>
-                  <input
-                    type="url"
-                    placeholder="Để trống để tự chọn ảnh"
-                    value={newStopImage}
-                    onChange={(e) => setNewStopImage(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: '9px 12px',
-                      borderRadius: '10px',
-                      border: '1px solid #CBD5E1',
-                      fontSize: '14px',
-                      outline: 'none',
-                      boxSizing: 'border-box',
-                    }}
-                  />
+                  <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                    <input
+                      type="text"
+                      placeholder="Dán link hoặc chọn ảnh"
+                      value={newStopImage.startsWith('data:image/') ? 'Đã chọn ảnh từ máy' : newStopImage}
+                      onChange={(e) => setNewStopImage(e.target.value)}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        padding: '9px 10px',
+                        borderRadius: '10px',
+                        border: '1px solid #CBD5E1',
+                        fontSize: '13.5px',
+                        outline: 'none',
+                        boxSizing: 'border-box',
+                      }}
+                    />
+                    <label
+                      style={{
+                        padding: '9px 11px',
+                        borderRadius: '10px',
+                        border: '1px solid #BAE6FD',
+                        background: '#F0F9FF',
+                        color: '#0284C7',
+                        fontSize: '12.5px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      Chọn ảnh
+                      <input
+                        type="file"
+                        accept="image/*"
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          handleLocalStopImagePick(e.target.files?.[0], setNewStopImage);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
                 </div>
               </div>
             </div>
@@ -5914,23 +5935,50 @@ export default function TripDetailPage() {
 
                 <div>
                   <label style={{ display: 'block', fontSize: '13px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>
-                    Link ảnh (tùy chọn)
+                    Ảnh điểm dừng (tùy chọn)
                   </label>
-                  <input
-                    type="url"
-                    placeholder="Để trống để tự chọn ảnh"
-                    value={editStopImage}
-                    onChange={(e) => setEditStopImage(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: '9px 12px',
-                      borderRadius: '10px',
-                      border: '1px solid #CBD5E1',
-                      fontSize: '14px',
-                      outline: 'none',
-                      boxSizing: 'border-box',
-                    }}
-                  />
+                  <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                    <input
+                      type="text"
+                      placeholder="Dán link hoặc chọn ảnh"
+                      value={editStopImage.startsWith('data:image/') ? 'Đã chọn ảnh từ máy' : editStopImage}
+                      onChange={(e) => setEditStopImage(e.target.value)}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        padding: '9px 10px',
+                        borderRadius: '10px',
+                        border: '1px solid #CBD5E1',
+                        fontSize: '13.5px',
+                        outline: 'none',
+                        boxSizing: 'border-box',
+                      }}
+                    />
+                    <label
+                      style={{
+                        padding: '9px 11px',
+                        borderRadius: '10px',
+                        border: '1px solid #BAE6FD',
+                        background: '#F0F9FF',
+                        color: '#0284C7',
+                        fontSize: '12.5px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      Chọn ảnh
+                      <input
+                        type="file"
+                        accept="image/*"
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          handleLocalStopImagePick(e.target.files?.[0], setEditStopImage);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
                 </div>
               </div>
             </div>

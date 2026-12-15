@@ -65,7 +65,7 @@ export const SAMPLE_HUE_DAYS: DayPlanItem[] = [
         costVnd: 200000,
         costLabel: '200.000đ / vé',
         category: 'Di tích & Văn hóa',
-        image: 'https://images.unsplash.com/photo-1599707367072-cd6ada2bc375?auto=format&fit=crop&w=800&q=80',
+        image: '/destinations/dest-56d0da98.webp',
         tips: 'Khuôn viên Đại Nội rất rộng, nên thuê xe điện hoặc mang ô che nắng và quạt cầm tay nhé. 🏛️',
       },
       {
@@ -661,7 +661,7 @@ export function getSampleItineraryForDestination(destination = '', startDateStr 
 export function getDestinationHeroImage(destination = ''): string {
   const destLower = (destination || '').toLowerCase();
   if (destLower.includes('huế') || destLower.includes('hue')) {
-    return 'https://images.unsplash.com/photo-1599707367072-cd6ada2bc375?auto=format&fit=crop&w=1200&q=80';
+    return '/destinations/dest-56d0da98.webp';
   }
   if (destLower.includes('đà nẵng') || destLower.includes('da nang')) {
     return 'https://images.unsplash.com/photo-1559592413-7cec4d0cae2b?auto=format&fit=crop&w=1200&q=80';

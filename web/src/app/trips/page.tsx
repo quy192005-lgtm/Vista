@@ -918,7 +918,7 @@ export default function TripsPage() {
   const [newVisibility, setNewVisibility] = useState<'PRIVATE' | 'PUBLIC'>('PRIVATE');
   const [newStartDate, setNewStartDate] = useState<string>(() => getTodayString());
   const [newEndDate, setNewEndDate] = useState<string>(() => getDefaultEndString());
-  const [autoSeedItinerary, setAutoSeedItinerary] = useState(true);
+  const [autoSeedItinerary, setAutoSeedItinerary] = useState(false);
   const [isCreatingTrip, setIsCreatingTrip] = useState(false);
   const [joinCode, setJoinCode] = useState('');
 

@@ -453,22 +453,33 @@ export default function TripTreasuryPage({ params }: TreasuryPageProps) {
             <SkeletonTableRows count={5} />
           </>
         ) : loadError ? (
-          <div style={{ padding: '48px 24px', textAlign: 'center', color: '#475569' }}>
-            <h2 style={{ color: '#0f172a', marginBottom: 8 }}>Chưa thể tải sổ quỹ</h2>
-            <p style={{ marginBottom: 20 }}>
-              Vui lòng kiểm tra kết nối và thử lại sau ít phút.
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'center', gap: 12, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className={styles.vistaBtnPrimary}
-                onClick={loadTreasuryData}
-              >
-                Thử lại
-              </button>
-              <Link href="/trips" className={styles.vistaBtnPrimary}>
-                Quay lại chuyến đi
-              </Link>
+          <div style={{ padding: '48px 24px', display: 'flex', justifyContent: 'center' }}>
+            <div style={{ maxWidth: 480, width: '100%', background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: 16, padding: '28px 24px', textAlign: 'center', boxShadow: '0 8px 24px rgba(15, 23, 42, 0.05)' }}>
+              <div style={{ fontSize: 32, marginBottom: 10 }}>
+                {loadError.toLowerCase().includes('403') || loadError.toLowerCase().includes('forbidden') || loadError.toLowerCase().includes('quyền') ? '🔒' : '⚠️'}
+              </div>
+              <h2 style={{ color: '#0F172A', fontSize: 18, fontWeight: 700, margin: '0 0 8px 0' }}>
+                {loadError.toLowerCase().includes('403') || loadError.toLowerCase().includes('forbidden') || loadError.toLowerCase().includes('quyền')
+                  ? 'Không có quyền truy cập sổ quỹ này'
+                  : loadError.toLowerCase().includes('404') || loadError.toLowerCase().includes('không tìm thấy')
+                    ? 'Không tìm thấy sổ quỹ chuyến đi'
+                    : 'Không thể tải sổ quỹ'}
+              </h2>
+              <p style={{ color: '#475569', fontSize: 13.5, lineHeight: 1.55, margin: '0 0 20px 0', wordBreak: 'break-word' }}>
+                {loadError}
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={styles.vistaBtnPrimary}
+                  onClick={loadTreasuryData}
+                >
+                  Thử lại
+                </button>
+                <Link href="/trips" className={styles.vistaBtnPrimary}>
+                  Danh sách chuyến đi
+                </Link>
+              </div>
             </div>
           </div>
         ) : (

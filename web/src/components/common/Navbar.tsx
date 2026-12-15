@@ -113,19 +113,47 @@ export function Navbar({
   };
 
   useEffect(() => {
-    const resolveTreasuryLink = () => {
+    let cancelled = false;
+    const resolveTreasuryLink = async () => {
       try {
-        const lastTripId = localStorage.getItem('vista_last_trip_id');
-        if (lastTripId && /^[0-9a-f-]{36}$/i.test(lastTripId)) {
-          setTreasuryHref(`/trips/${lastTripId}/treasury`);
+        const token = localStorage.getItem('vista_token');
+        if (!token) {
+          if (!cancelled) setTreasuryHref('/trips');
           return;
         }
+        const lastTripId = localStorage.getItem('vista_last_trip_id');
+        const res = await fetch('/api/v1/trips?page=0&size=20', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const items: Array<{ id?: string }> = Array.isArray(data)
+            ? data
+            : Array.isArray(data?.content)
+              ? data.content
+              : Array.isArray(data?.items)
+                ? data.items
+                : [];
+          const ownedIds = new Set(items.map((t) => String(t?.id || '')).filter(Boolean));
+          if (lastTripId && ownedIds.has(lastTripId)) {
+            if (!cancelled) setTreasuryHref(`/trips/${lastTripId}/treasury`);
+            return;
+          }
+          if (items[0]?.id && /^[0-9a-f-]{36}$/i.test(String(items[0].id))) {
+            localStorage.setItem('vista_last_trip_id', String(items[0].id));
+            if (!cancelled) setTreasuryHref(`/trips/${items[0].id}/treasury`);
+            return;
+          }
+          localStorage.removeItem('vista_last_trip_id');
+        }
       } catch {}
-      setTreasuryHref('/trips');
+      if (!cancelled) setTreasuryHref('/trips');
     };
 
-    resolveTreasuryLink();
-    window.addEventListener('storage', resolveTreasuryLink);
+    void resolveTreasuryLink();
+    const onStorageOrAuth = () => { void resolveTreasuryLink(); };
+    window.addEventListener('storage', onStorageOrAuth);
+    window.addEventListener('vista-auth-change', onStorageOrAuth);
 
     const loadUser = () => {
       try {
@@ -161,6 +189,9 @@ export function Navbar({
     document.addEventListener('mousedown', handleClickOutside);
 
     return () => {
+      cancelled = true;
+      window.removeEventListener('storage', onStorageOrAuth);
+      window.removeEventListener('vista-auth-change', onStorageOrAuth);
       window.removeEventListener('vista-auth-change', loadUser);
       window.removeEventListener('storage', loadUser);
       document.removeEventListener('mousedown', handleClickOutside);
@@ -455,6 +486,7 @@ export function Navbar({
       localStorage.removeItem('vista_token');
       localStorage.removeItem('vista_refresh_token');
       localStorage.removeItem('vista_user');
+      localStorage.removeItem('vista_last_trip_id');
       document.cookie = 'vista_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax';
       window.dispatchEvent(new Event('vista-auth-change'));
       setCurrentUser(null);
