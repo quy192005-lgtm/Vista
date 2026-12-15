@@ -55,14 +55,14 @@ class CommunityInteractionsControllerTest {
   @Test
   @WithMockUser
   void likeUsesAuthenticatedAccountAndReturnsPersistedState() throws Exception {
-    when(service.setLiked(userId, postId, true)).thenReturn(new PostLike(postId, true, 2));
+    when(service.setLiked(userId, postId, true, "LIKE")).thenReturn(new PostLike(postId, true, 2));
     mvc.perform(
             put("/api/v1/posts/{id}/like", postId)
                 .header("X-User-Id", UUID.randomUUID().toString()))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.liked").value(true))
         .andExpect(jsonPath("$.likeCount").value(2));
-    verify(service).setLiked(userId, postId, true);
+    verify(service).setLiked(userId, postId, true, "LIKE");
   }
 
   @Test
@@ -153,5 +153,95 @@ class CommunityInteractionsControllerTest {
                         && p.destinationId() == null
                         && p.feelingSupplied()
                         && p.feeling() == null));
+  }
+
+  @Test
+  void guestsCannotSaveOrFollowCategories() throws Exception {
+    mvc.perform(put("/api/v1/posts/{id}/save", postId)).andExpect(status().isUnauthorized());
+    mvc.perform(delete("/api/v1/posts/{id}/save", postId)).andExpect(status().isUnauthorized());
+    mvc.perform(put("/api/v1/community/categories/review/follow"))
+        .andExpect(status().isUnauthorized());
+    mvc.perform(delete("/api/v1/community/categories/review/follow"))
+        .andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  @WithMockUser
+  void saveAndUnsavePersistState() throws Exception {
+    when(service.setSaved(userId, postId, true)).thenReturn(new SaveState(postId, true));
+    when(service.setSaved(userId, postId, false)).thenReturn(new SaveState(postId, false));
+
+    mvc.perform(put("/api/v1/posts/{id}/save", postId))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.saved").value(true));
+
+    mvc.perform(delete("/api/v1/posts/{id}/save", postId))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.saved").value(false));
+  }
+
+  @Test
+  void sharePostIncrementsCountPublicly() throws Exception {
+    when(service.incrementShare(postId)).thenReturn(new ShareResult(postId, 3));
+    mvc.perform(post("/api/v1/posts/{id}/share", postId))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.shareCount").value(3));
+  }
+
+  @Test
+  void categoriesFeaturedDestinationsAndStatsArePublic() throws Exception {
+    var catId = UUID.randomUUID();
+    var destId = UUID.randomUUID();
+    when(service.listCategories(any()))
+        .thenReturn(
+            List.of(
+                new CategorySummary(catId, "review", "Review", "star", "Đánh giá", 5L, 2L, false)));
+    when(service.listFeaturedDestinations(any(), eq(null), eq(20)))
+        .thenReturn(
+            List.of(
+                new FeaturedDestination(
+                    destId,
+                    "Đà Nẵng",
+                    "Đà Nẵng",
+                    "Thành phố biển",
+                    "https://img",
+                    4L,
+                    10L,
+                    false)));
+    when(service.getCommunityStats()).thenReturn(new CommunityStats(12L, 25L, List.of()));
+
+    mvc.perform(get("/api/v1/community/categories"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].slug").value("review"))
+        .andExpect(jsonPath("$[0].postCount").value(5));
+
+    mvc.perform(get("/api/v1/community/destinations/featured"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].name").value("Đà Nẵng"))
+        .andExpect(jsonPath("$[0].postCount").value(4));
+
+    mvc.perform(get("/api/v1/community/stats"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.memberCount").value(12))
+        .andExpect(jsonPath("$.postCount").value(25));
+  }
+
+  @Test
+  @WithMockUser
+  void followAndUnfollowCategoryPersistForUser() throws Exception {
+    when(service.setCategoryFollowed(userId, "review", true))
+        .thenReturn(new FollowState("review", true, 3));
+    when(service.setCategoryFollowed(userId, "review", false))
+        .thenReturn(new FollowState("review", false, 2));
+
+    mvc.perform(put("/api/v1/community/categories/review/follow"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.followed").value(true))
+        .andExpect(jsonPath("$.followerCount").value(3));
+
+    mvc.perform(delete("/api/v1/community/categories/review/follow"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.followed").value(false))
+        .andExpect(jsonPath("$.followerCount").value(2));
   }
 }
