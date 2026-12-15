@@ -1367,6 +1367,22 @@ export default function PlannerPage() {
     totalActPerPerson?: number | null;
   }>({});
   const [editingBudgetKey, setEditingBudgetKey] = useState<'activities' | 'dining' | 'transit' | 'lodging' | null>(null);
+  const [backendBudgetMeta, setBackendBudgetMeta] = useState<{
+    estimatedTotalCostVnd?: number;
+    minFluctuationVnd?: number;
+    maxFluctuationVnd?: number;
+    breakdown?: {
+      activities_cost?: number;
+      hotel_cost?: number;
+      transport_cost?: number;
+      intercity_transit_cost?: number;
+      meal_cost?: number;
+      contingency_cost?: number;
+      nights_count?: number;
+    } | null;
+    assumptions?: string[];
+    warnings?: string[];
+  } | null>(null);
   const [showCreateTripModal, setShowCreateTripModal] = useState<boolean>(false);
   const [showSavedDrawer, setShowSavedDrawer] = useState<boolean>(false);
   const [replaceTargetActivityId, setReplaceTargetActivityId] = useState<string | null>(null);
@@ -4152,6 +4168,15 @@ export default function PlannerPage() {
         setItineraryDays(transformedDays);
         setActiveDay(1);
         setHasPlanGenerated(true);
+        const rawData = data as Record<string, any>;
+        setBackendBudgetMeta({
+          estimatedTotalCostVnd: typeof rawData.estimated_total_cost_vnd === 'number' ? rawData.estimated_total_cost_vnd : rawData.estimatedTotalCostVnd,
+          minFluctuationVnd: typeof rawData.min_fluctuation_vnd === 'number' ? rawData.min_fluctuation_vnd : rawData.minFluctuationVnd,
+          maxFluctuationVnd: typeof rawData.max_fluctuation_vnd === 'number' ? rawData.max_fluctuation_vnd : rawData.maxFluctuationVnd,
+          breakdown: rawData.breakdown || null,
+          assumptions: Array.isArray(rawData.assumptions) ? rawData.assumptions : [],
+          warnings: Array.isArray(rawData.warnings) ? rawData.warnings : [],
+        });
 
         // Auto-save to Plan History
         try {
@@ -7261,129 +7286,130 @@ export default function PlannerPage() {
                     </div>
                   </div>
 
-                  {/* ─── 2. CHI TIẾT CÁC YẾU TỐ DAO ĐỘNG & PHÁT SINH (THE USER REQUEST) ─── */}
+                  {/* ─── 2. KHOẢN BIẾN ĐỘNG & DỰ PHÒNG (DỮ LIỆU TỪ HỆ THỐNG & BACKEND) ─── */}
                   <div>
-                    <h5 style={{ fontSize: '15px', fontWeight: 700, color: '#142D4E', margin: '0 0 12px 0', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span>⚡</span>
-                      <span>Lưu ý chi tiết các khoản dao động & chi phí có thể phát sinh</span>
-                    </h5>
-
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '14px' }}>
-                      {/* Factor 1: Intercity Travel */}
-                      <div style={{ background: '#FAFBFC', border: '1px solid #E2EAF0', borderRadius: '10px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
-                          <strong style={{ fontSize: '13.5px', color: '#142D4E' }}>
-                            ✈️ Phương tiện khứ hồi liên tỉnh ({originProvince} ➔ {destination})
-                          </strong>
-                          <span style={{ fontSize: '13px', fontWeight: 700, color: '#0284C7', whiteSpace: 'nowrap' }}>
-                            {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMinGroup)}đ – {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMaxGroup)}đ
-                          </span>
-                        </div>
-                        <p style={{ fontSize: '12.5px', color: '#65758A', margin: 0, lineHeight: 1.5 }}>
-                          Đề xuất: <strong>{budgetBreakdown.intercityType}</strong> (~{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMinPerPerson)}đ – {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMaxPerPerson)}đ/người).
-                          <br />
-                          <em>Lưu ý:</em> Đặt vé sớm 2–3 tuần rẻ hơn 25–40%. Các chuyến bay sáng sớm hoặc đêm muộn thường có mức giá tốt nhất; giờ bay vàng (08:00–10:00) hoặc dịp lễ giá có thể tăng gấp đôi.
-                        </p>
-                      </div>
-
-                      {/* Factor 2: Hotel Surcharges */}
-                      <div style={{ background: '#FAFBFC', border: '1px solid #E2EAF0', borderRadius: '10px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
-                          <strong style={{ fontSize: '13.5px', color: '#142D4E' }}>
-                            🏨 Phụ thu phòng cuối tuần & Mùa cao điểm
-                          </strong>
-                          <span style={{ fontSize: '13px', fontWeight: 700, color: '#B87D35', whiteSpace: 'nowrap' }}>
-                            +{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.weekendSurchargeMin)}đ – +{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.weekendSurchargeMax)}đ
-                          </span>
-                        </div>
-                        <p style={{ fontSize: '12.5px', color: '#65758A', margin: 0, lineHeight: 1.5 }}>
-                          Khách sạn tại {destination} thường phụ thu từ +15% đến +35% vào đêm Thứ 6 và Thứ 7 cho {budgetBreakdown.roomsNeeded} phòng của đoàn.
-                          <br />
-                          <em>Lưu ý:</em> Đi vào ngày thường (Thứ 2 đến Thứ 5) luôn giữ được mức giá chuẩn niêm yết và không gian nghỉ ngơi yên tĩnh nhất.
-                        </p>
-                      </div>
-
-                      {/* Factor 3: Food Upgrade */}
-                      <div style={{ background: '#FAFBFC', border: '1px solid #E2EAF0', borderRadius: '10px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
-                          <strong style={{ fontSize: '13.5px', color: '#142D4E' }}>
-                            🍲 Nâng cấp đặc sản & Bữa tiệc riêng
-                          </strong>
-                          <span style={{ fontSize: '13px', fontWeight: 700, color: '#21856B', whiteSpace: 'nowrap' }}>
-                            +{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.specialtyUpgradePerPerson)}đ / người / bữa
-                          </span>
-                        </div>
-                        <p style={{ fontSize: '12.5px', color: '#65758A', margin: 0, lineHeight: 1.5 }}>
-                          Chi phí cơ sở đã bao gồm 3 bữa ăn no với ẩm thực tiêu chuẩn.
-                          <br />
-                          <em>Lưu ý:</em> Khoản dao động này dành riêng cho việc gọi thêm tiệc hải sản tươi sống chọn tại bể, lẩu cá hồi/cá tầm, buffet nướng BBQ hoặc thưởng thức cafe view ngắm hoàng hôn.
-                        </p>
-                      </div>
-
-                      {/* Factor 4: Contingency Buffer */}
-                      <div style={{ background: '#FAFBFC', border: '1px solid #E2EAF0', borderRadius: '10px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
-                          <strong style={{ fontSize: '13.5px', color: '#142D4E' }}>
-                            🛡️ Quỹ dự phòng phát sinh & Quà lưu niệm (Khuyên dùng)
-                          </strong>
-                          <span style={{ fontSize: '13px', fontWeight: 700, color: '#0284C7', whiteSpace: 'nowrap' }}>
-                            ~{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.contingencyGroup)}đ (8% dự toán)
-                          </span>
-                        </div>
-                        <p style={{ fontSize: '12.5px', color: '#65758A', margin: 0, lineHeight: 1.5 }}>
-                          Nên dự trù khoảng 8–10% để chuyến đi luôn chủ động và thoải mái.
-                          <br />
-                          <em>Lưu ý:</em> Dành cho tiền gửi xe, nước uống giải khát dọc đường, mua đặc sản bánh kẹo địa phương mang về làm quà biếu, tiền tips và thuốc men sơ cứu khẩn cấp.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* ─── 3. BẢNG MINH BẠCH: ĐÃ BAO GỒM VS CHƯA BAO GỒM ─── */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '14px', marginTop: '4px' }}>
-                    <div style={{ background: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: '10px', padding: '16px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                        <span style={{ color: '#15803D', fontWeight: 800, fontSize: '15px' }}>✓</span>
-                        <strong style={{ fontSize: '13.5px', color: '#15803D' }}>ĐÃ TÍNH TRONG DỰ TOÁN CƠ SỞ</strong>
-                      </div>
-                      <ul style={{ margin: 0, paddingLeft: '18px', color: '#166534', fontSize: '12.5px', lineHeight: 1.6 }}>
-                        <li>Vé tham quan các điểm di tích & thắng cảnh theo lịch trình</li>
-                        <li>Ăn uống 3 bữa/ngày chuẩn mức <strong>{budgetTier === 'economy' ? 'Tiết kiệm' : budgetTier === 'luxury' ? 'Cao cấp' : 'Tiêu chuẩn'}</strong></li>
-                        <li>Phương tiện nội tỉnh: <strong>{budgetBreakdown.vehicleDescription}</strong></li>
-                        <li>Khách sạn <strong>{budgetBreakdown.roomsNeeded} phòng</strong> ({budgetBreakdown.nights} đêm) theo tiêu chuẩn đoàn</li>
-                      </ul>
-                    </div>
-
-                    <div style={{ background: '#FEF2F2', border: '1px solid #FECACA', borderRadius: '10px', padding: '16px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                        <span style={{ color: '#B91C1C', fontWeight: 800, fontSize: '15px' }}>✕</span>
-                        <strong style={{ fontSize: '13.5px', color: '#B91C1C' }}>CHƯA BAO GỒM (SẼ DAO ĐỘNG RIÊNG)</strong>
-                      </div>
-                      <ul style={{ margin: 0, paddingLeft: '18px', color: '#991B1B', fontSize: '12.5px', lineHeight: 1.6 }}>
-                        <li>Vé máy bay / tàu hỏa / xe khách khứ hồi từ tỉnh nhà đến {destination}</li>
-                        <li>Mua sắm quà biếu, giỏ quà đặc sản mang về cho người thân</li>
-                        <li>Các trò chơi tự chọn cao cấp: cáp treo, tour ca nô lặn ngắm san hô</li>
-                        <li>Phụ thu phòng đơn nếu đoàn có thành viên muốn ở phòng riêng 1 mình</li>
-                      </ul>
-                    </div>
-                  </div>
-
-                  {/* ─── 4. LỜI KHUYÊN TỐI ƯU CHI PHÍ TỪ VISTA AI ─── */}
-                  <div style={{ background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: '10px', padding: '14px 18px', display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
-                    <span style={{ fontSize: '20px' }}>💡</span>
-                    <div>
-                      <strong style={{ fontSize: '13.5px', color: '#92400E', display: 'block', marginBottom: '4px' }}>
-                        Mẹo thông minh tối ưu chi phí từ VISTA AI:
-                      </strong>
-                      <span style={{ fontSize: '12.5px', color: '#78350F', lineHeight: 1.5 }}>
-                        {peopleCount <= 2
-                          ? 'Với nhóm 1–2 người, việc sử dụng xe máy nội tỉnh kết hợp săn vé máy bay vào khung giờ sáng sớm giúp tiết kiệm đến 40% tổng chi phí chuyến đi.'
-                          : peopleCount <= 5
-                          ? 'Với nhóm gia đình 3–5 người, đặt phòng khách sạn theo dạng Family Suite hoặc Homestay nguyên căn vừa tiết kiệm chi phí phòng, vừa có không gian sinh hoạt chung ấm cúng.'
-                          : 'Với đoàn đông người, thuê xe ô tô theo ngày có tài xế trọn gói sẽ rẻ hơn và tiện lợi hơn rất nhiều so với việc gọi nhiều xe taxi riêng lẻ dọc đường.'}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
+                      <h5 style={{ fontSize: '14.5px', fontWeight: 700, color: '#0F172A', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span>⚡</span>
+                        <span>Các khoản biến động & dự phòng</span>
+                      </h5>
+                      <span style={{ fontSize: '12px', color: '#64748B', fontWeight: 500 }}>
+                        Ước tính theo tuyến đi & dữ liệu từ máy chủ
                       </span>
                     </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '12px' }}>
+                      {/* 1. Phương tiện khứ hồi liên tỉnh */}
+                      <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '14px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', marginBottom: '3px' }}>
+                            ✈️ Di chuyển {originProvince} → {destination}
+                          </div>
+                          <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.4 }}>
+                            {budgetBreakdown.intercityType} · {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMinPerPerson)}đ – {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMaxPerPerson)}đ/người
+                          </div>
+                        </div>
+                        <div style={{ fontSize: '13px', fontWeight: 700, color: '#0284C7', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', textAlign: 'right' }}>
+                          {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMinGroup)}đ – {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMaxGroup)}đ
+                        </div>
+                      </div>
+
+                      {/* 2. Phụ thu cuối tuần / cao điểm */}
+                      <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '14px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', marginBottom: '3px' }}>
+                            🏨 Phụ thu phòng cuối tuần & cao điểm
+                          </div>
+                          <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.4 }}>
+                            Ước tính biến động +15% – 35% cho {budgetBreakdown.roomsNeeded} phòng ({budgetBreakdown.nights} đêm)
+                          </div>
+                        </div>
+                        <div style={{ fontSize: '13px', fontWeight: 700, color: '#B45309', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', textAlign: 'right' }}>
+                          +{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.weekendSurchargeMin)}đ – +{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.weekendSurchargeMax)}đ
+                        </div>
+                      </div>
+
+                      {/* 3. Quỹ dự phòng (ưu tiên giá trị contingency_cost từ backend) */}
+                      <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '14px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', marginBottom: '3px' }}>
+                            🛡️ Quỹ dự phòng phát sinh
+                          </div>
+                          <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.4 }}>
+                            {backendBudgetMeta?.breakdown?.contingency_cost
+                              ? 'Tính theo định mức dự phòng từ API lập lịch'
+                              : 'Dự phòng 8% tổng chi phí cơ sở cho phát sinh dọc đường'}
+                          </div>
+                        </div>
+                        <div style={{ fontSize: '13px', fontWeight: 700, color: '#0F766E', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', textAlign: 'right' }}>
+                          ~{new Intl.NumberFormat('vi-VN').format(backendBudgetMeta?.breakdown?.contingency_cost || budgetBreakdown.contingencyGroup)}đ
+                        </div>
+                      </div>
+
+                      {/* 4. Biên độ tổng dự toán (từ backend hoặc tổng hợp thực tế) */}
+                      <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '14px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', marginBottom: '3px' }}>
+                            📊 Biên độ chi phí tại điểm đến
+                          </div>
+                          <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.4 }}>
+                            {peopleCount} khách · {daysCount} ngày ({budgetTier === 'economy' ? 'Tiết kiệm' : budgetTier === 'luxury' ? 'Cao cấp' : 'Tiêu chuẩn'})
+                          </div>
+                        </div>
+                        <div style={{ fontSize: '13px', fontWeight: 700, color: '#0284C7', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', textAlign: 'right' }}>
+                          {new Intl.NumberFormat('vi-VN').format(backendBudgetMeta?.minFluctuationVnd || budgetBreakdown.minFluctuation)}đ – {new Intl.NumberFormat('vi-VN').format(backendBudgetMeta?.maxFluctuationVnd || budgetBreakdown.maxFluctuation)}đ
+                        </div>
+                      </div>
+                    </div>
                   </div>
+
+                  {/* ─── 3. BẢNG ĐỐI CHIẾU GỌN: ĐÃ TÍNH VS CHƯA BAO GỒM ─── */}
+                  <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', overflow: 'hidden' }}>
+                    <div style={{ padding: '16px 18px', borderRight: '1px solid #F1F5F9' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+                        <span style={{ width: '20px', height: '20px', borderRadius: '50%', background: '#DCFCE7', color: '#15803D', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '12px', fontWeight: 800 }}>✓</span>
+                        <strong style={{ fontSize: '13px', color: '#0F172A', letterSpacing: '0.01em' }}>Đã tính trong dự toán cơ sở</strong>
+                      </div>
+                      <ul style={{ margin: 0, paddingLeft: '18px', color: '#475569', fontSize: '12.5px', lineHeight: 1.7 }}>
+                        <li>Vé tham quan ({new Intl.NumberFormat('vi-VN').format(budgetBreakdown.totalActivities)}đ)</li>
+                        <li>Ăn uống {daysCount} ngày mức <strong>{budgetTier === 'economy' ? 'Tiết kiệm' : budgetTier === 'luxury' ? 'Cao cấp' : 'Tiêu chuẩn'}</strong> ({new Intl.NumberFormat('vi-VN').format(budgetBreakdown.totalDining)}đ)</li>
+                        <li>Di chuyển nội tỉnh: <strong>{budgetBreakdown.vehicleDescription}</strong> ({new Intl.NumberFormat('vi-VN').format(budgetBreakdown.totalLocalTransport)}đ)</li>
+                        <li>Lưu trú <strong>{budgetBreakdown.roomsNeeded} phòng</strong> · {budgetBreakdown.nights} đêm ({new Intl.NumberFormat('vi-VN').format(budgetBreakdown.totalLodging)}đ)</li>
+                      </ul>
+                    </div>
+
+                    <div style={{ padding: '16px 18px', background: '#FAFBFC' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+                        <span style={{ width: '20px', height: '20px', borderRadius: '50%', background: '#FEE2E2', color: '#B91C1C', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: 800 }}>✕</span>
+                        <strong style={{ fontSize: '13px', color: '#0F172A', letterSpacing: '0.01em' }}>Chưa gồm trong dự toán cơ sở</strong>
+                      </div>
+                      <ul style={{ margin: 0, paddingLeft: '18px', color: '#475569', fontSize: '12.5px', lineHeight: 1.7 }}>
+                        <li>Vé khứ hồi {originProvince} → {destination} ({budgetBreakdown.intercityType})</li>
+                        <li>Quỹ dự phòng phát sinh (~{new Intl.NumberFormat('vi-VN').format(backendBudgetMeta?.breakdown?.contingency_cost || budgetBreakdown.contingencyGroup)}đ)</li>
+                        <li>Phụ thu cuối tuần / phòng đơn theo nhu cầu thực tế</li>
+                        <li>Mua sắm quà tặng & chi tiêu cá nhân ngoài lịch trình</li>
+                      </ul>
+                    </div>
+                  </div>
+
+                  {/* ─── 4. GIẢ ĐỊNH & LƯU Ý THỰC TẾ TỪ BACKEND (CHỈ HIỆN KHI API TRẢ VỀ) ─── */}
+                  {((backendBudgetMeta?.assumptions && backendBudgetMeta.assumptions.length > 0) ||
+                    (backendBudgetMeta?.warnings && backendBudgetMeta.warnings.length > 0)) && (
+                    <div style={{ background: '#F0F9FF', border: '1px solid #BAE6FD', borderRadius: '10px', padding: '12px 16px', display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
+                      <span style={{ fontSize: '16px', lineHeight: 1.4 }}>ℹ️</span>
+                      <div style={{ fontSize: '12.5px', color: '#0C4A6E', lineHeight: 1.55 }}>
+                        <strong style={{ display: 'block', marginBottom: '4px' }}>Ghi chú tính toán từ hệ thống:</strong>
+                        <ul style={{ margin: 0, paddingLeft: '16px' }}>
+                          {backendBudgetMeta.assumptions?.map((note, idx) => (
+                            <li key={`as-${idx}`}>{note}</li>
+                          ))}
+                          {backendBudgetMeta.warnings?.slice(0, 3).map((warn, idx) => (
+                            <li key={`wn-${idx}`}>{warn}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
