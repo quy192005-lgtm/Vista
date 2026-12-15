@@ -15,16 +15,19 @@ import com.vista.community.application.CommunityService;
 import com.vista.destination.application.DestinationQueryService;
 import com.vista.destination.application.DestinationSummary;
 import com.vista.user.application.UserService;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
@@ -84,11 +87,11 @@ class CommunityInteractionsPersistenceTest {
             new ClassPathResource("db/migration/V202610171200__baseline_schema.sql"),
             new ClassPathResource("db/migration/V202611100900__tv5_community_week3.sql"),
             new ClassPathResource("db/migration/V202611111100__community_post_likes.sql"),
-            new ClassPathResource("db/migration/V202611131200__community_threads_feelings.sql"),
-            new ClassPathResource(
-                "db/migration/V202612151000__community_categories_saves_follows.sql"),
-            new ClassPathResource("db/migration/V202612151100__community_post_reactions.sql"))
+            new ClassPathResource("db/migration/V202611131200__community_threads_feelings.sql"))
         .populate(connection);
+    populateMigration(
+        connection, "db/migration/V202612151000__community_categories_saves_follows.sql");
+    populateMigration(connection, "db/migration/V202612151100__community_post_reactions.sql");
     db.update(
         "INSERT INTO users(id,email,password_hash,display_name) VALUES (?,?,?,?)",
         user,
@@ -121,6 +124,32 @@ class CommunityInteractionsPersistenceTest {
 
   private CommunityService newService() {
     return new CommunityService(db, users, mock(DestinationQueryService.class));
+  }
+
+  private static void populateMigration(Connection connection, String classpathResource)
+      throws Exception {
+    String script;
+    try (var input = new ClassPathResource(classpathResource).getInputStream()) {
+      script = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+    }
+
+    var doBlocks = Pattern.compile("(?s)DO\\s+\\$\\$.*?\\$\\$\\s*;").matcher(script);
+    int start = 0;
+    while (doBlocks.find()) {
+      populateSql(connection, script.substring(start, doBlocks.start()));
+      try (var statement = connection.createStatement()) {
+        statement.execute(doBlocks.group());
+      }
+      start = doBlocks.end();
+    }
+    populateSql(connection, script.substring(start));
+  }
+
+  private static void populateSql(Connection connection, String sql) {
+    if (!sql.isBlank()) {
+      new ResourceDatabasePopulator(new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)))
+          .populate(connection);
+    }
   }
 
   @AfterEach
