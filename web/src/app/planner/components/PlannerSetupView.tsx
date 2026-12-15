@@ -698,7 +698,7 @@ export function PlannerSetupView({
               </div>
             </div>
             <div style={{ fontSize: '11px', color: '#64748B', marginTop: '-4px' }}>
-              Hỗ trợ thuật toán AI lượng giá gợi ý nhà hàng, khách sạn và điểm check-in phù hợp túi tiền.
+              Gợi ý nhà hàng, khách sạn và điểm tham quan phù hợp ngân sách.
             </div>
 
             {/* 3 Budget Cards */}

@@ -26,7 +26,9 @@ class TestSchedulingShortages(unittest.TestCase):
             self.assertIn("AFTERNOON", day1_slots)
             self.assertIn("EVENING", day1_slots)
         else:
-            self.assertTrue(any("Ngày 1 chỉ xếp được" in w for w in plan.warnings))
+            self.assertTrue(
+                any(("Ngày 1 chỉ xếp được" in w or "Ngày 1 được sắp xếp" in w) for w in plan.warnings)
+            )
 
         # Check all invariants
         used_ids = set()

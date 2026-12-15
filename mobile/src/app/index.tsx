@@ -221,7 +221,7 @@ export default function WelcomeRoute() {
               onPress={() => router.push('/(tabs)/ai-planner' as any)}
               activeOpacity={0.85}
             >
-              <Text style={[styles.secondaryBtnText, { color: '#FFFFFF' }]}>✨ Trợ lý Lập lịch trình AI (Gemini v0)</Text>
+              <Text style={[styles.secondaryBtnText, { color: '#FFFFFF' }]}>Trợ lý Lập lịch trình VISTA</Text>
             </TouchableOpacity>
 
             <TouchableOpacity

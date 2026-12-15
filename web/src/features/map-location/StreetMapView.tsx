@@ -297,13 +297,15 @@ export function MapViewAdapter(props: MapViewAdapterProps) {
       button.className = styles.endpoint;
       button.dataset.role = stop.type ?? 'waypoint';
       button.dataset.stopId = stop.id;
-      button.setAttribute('aria-label', stop.role + ': ' + stop.label);
-      button.title = stop.role + ': ' + stop.label;
+      const stopPrefix = stop.role || stop.tag;
+      const stopDisplayText = stopPrefix ? `${stopPrefix}: ${stop.label}` : stop.label;
+      button.setAttribute('aria-label', stopDisplayText);
+      button.title = stopDisplayText;
       const icon = document.createElement('span');
       icon.className = stop.type === 'destination' ? styles.endpointPin : styles.endpointCircle;
       if (stop.type === 'destination') icon.innerHTML = '<svg width="24" height="28" viewBox="0 0 24 28" aria-hidden="true"><path fill="#ea4335" stroke="#fff" stroke-width="1.5" d="M12 27S2 16 2 10a10 10 0 0 1 20 0c0 6-10 17-10 17Z"/><circle cx="12" cy="10" r="3.5" fill="#a82118"/></svg>';
       button.appendChild(icon);
-      const content = document.createElement('div'); content.textContent = stop.role + ': ' + stop.label;
+      const content = document.createElement('div'); content.textContent = stopDisplayText;
       const popup = new maplibre.Popup({ offset: 12 }).setDOMContent(content);
       const marker = new maplibre.Marker({ element: button, anchor: stop.type === 'destination' ? 'bottom' : 'center' }).setLngLat([stop.longitude, stop.latitude]).setPopup(popup).addTo(map);
       button.addEventListener('keydown', (event) => {
@@ -457,7 +459,8 @@ export function MapViewAdapter(props: MapViewAdapterProps) {
 
         const tooltip = document.createElement('span');
         tooltip.className = styles.endpointTooltip;
-        tooltip.textContent = `${stop.tag ?? stop.role ?? ''}: ${stop.label}`;
+        const tipPrefix = stop.tag ?? stop.role;
+        tooltip.textContent = tipPrefix ? `${tipPrefix}: ${stop.label}` : stop.label;
         el.appendChild(tooltip);
 
         if (stop.id) {

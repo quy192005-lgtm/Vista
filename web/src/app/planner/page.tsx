@@ -3231,8 +3231,8 @@ export default function PlannerPage() {
           setInternalDiagnostics(resData.internalDiagnostics);
         }
         const actionMsg = actionPayload?.action === 'CHANGE_PACE'
-          ? '✨ Đã cập nhật nhịp độ toàn chuyến đi!'
-          : `✨ AI Co-Pilot: Lịch trình Ngày ${activeDay} đã được tính toán lại thành công!`;
+          ? 'Đã cập nhật nhịp độ toàn chuyến đi.'
+          : `Đã cập nhật lại lịch trình Ngày ${activeDay}.`;
         triggerToast(actionMsg);
       }
     } catch (err: any) {
@@ -4179,12 +4179,7 @@ export default function PlannerPage() {
           console.warn('Failed to auto-save plan to history:', e);
         }
 
-        const sourceLabel = data.provider === 'claude'
-          ? 'Claude AI'
-          : (data.provider === 'gemini' || data.provider === 'local')
-            ? 'VISTA AI (Gemini Engine)'
-            : 'Thuật toán tối ưu';
-        triggerToast(`Hoàn tất lịch trình ${destination} (${daysCount} ngày) bằng ${sourceLabel}!`);
+        triggerToast(`Hoàn tất lịch trình ${destination} (${daysCount} ngày)!`);
         return;
       }
       throw new Error('Empty response from AI planner endpoint');
@@ -4526,7 +4521,7 @@ export default function PlannerPage() {
           if (replanData.coPilotReply) {
             setCoPilotReply(replanData.coPilotReply);
           } else {
-            setCoPilotReply(`✨ AI Co-Pilot đã điều chỉnh xong: "${rawCmd}". Lịch trình và ngân sách đã được tính toán lại chính xác!`);
+            setCoPilotReply(`Đã điều chỉnh lịch trình theo yêu cầu: "${rawCmd}".`);
           }
           if (replanData.insiderTip) {
             setCoPilotInsiderTip(replanData.insiderTip);
@@ -4728,7 +4723,7 @@ export default function PlannerPage() {
       );
       setActiveDay(targetDay);
       setCoPilotReply(
-        `😴 Chuẩn bài luôn bạn ơi! Đi du lịch xả stress chứ có phải đi tập quân sự đâu mà dậy sớm chi cho cực! Tui đã tự động lùi lịch Ngày ${targetDay} bắt đầu từ 09:30, bữa trưa dời sang 12:00 và dạo chiều 14:30 vừa vặn không lo dồn dập rồi nè! ✨`
+        `Đã dời lịch Ngày ${targetDay} bắt đầu thong thả từ 09:30, bữa trưa lúc 12:00 và tham quan chiều từ 14:30.`
       );
       setCoPilotInsiderTip(localInsiderInfo.foodTip);
       setCoPilotProactive(`Buổi sáng dậy muộn thong thả, chiều nay bạn có muốn tui gợi ý thêm ${localInsiderInfo.sunsetCafe} để ghé chill ngắm cảnh không?`);
@@ -5473,11 +5468,6 @@ export default function PlannerPage() {
                                   )}
                                   {curSrc.timestamp && (
                                     <div>• <strong>Thời gian:</strong> {curSrc.timestamp}</div>
-                                  )}
-                                  {curSrc.fallback_reason && (
-                                    <div style={{ marginTop: '4px', padding: '5px 8px', borderRadius: '6px', background: '#431407', color: '#FDBA74', border: '1px solid #9A3412' }}>
-                                      ⚠️ <strong>Lý do chuyển sang thuật toán:</strong> {curSrc.fallback_reason}
-                                    </div>
                                   )}
                                 </div>
                               </div>
@@ -6827,7 +6817,7 @@ export default function PlannerPage() {
                             type="button"
                             className={styles.mapOptimizeBtn}
                             onClick={() => handleOptimizeDayRoute(activeDay)}
-                            title="Tự động sắp xếp lại thứ tự các điểm dừng theo thuật toán TSP ngắn nhất"
+                            title="Sắp xếp lại thứ tự các điểm dừng thuận tiện nhất"
                           >
                             <Zap size={13} />
                             <span>Tối ưu cung đường ngắn nhất</span>
@@ -7492,7 +7482,7 @@ export default function PlannerPage() {
               </div>
               <span className={styles.aiThinkingBadge}>
                 <span className={styles.aiThinkingBadgeDot} />
-                VISTA AI · Gemini Engine
+                VISTA AI
               </span>
               <h3 className={styles.aiThinkingTitle}>
                 {isReplanLoading || isCoPilotBusy
@@ -8666,10 +8656,7 @@ export default function PlannerPage() {
                   outline: 'none',
                 }}
               />
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '6px' }}>
-                <span style={{ fontSize: '11.5px', color: '#64748B', fontWeight: 600 }}>
-                  ✨ Đã lọc bỏ các điểm trùng trong lịch trình
-                </span>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', paddingBottom: '6px' }}>
                 <button
                   type="button"
                   onClick={() => setReplaceBatchIndex((prev) => prev + 1)}

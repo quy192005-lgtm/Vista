@@ -79,7 +79,7 @@ describe('AiPlannerScreen', () => {
       fireEvent.press(generateBtn);
     });
 
-    await findByText('✨ Gemini 2.5 Flash Live AI');
+    await findByText('Lịch trình đề xuất VISTA');
     expect(getByText(/3.200.000/)).toBeTruthy();
     expect(getByText(/THỦ QUỸ & CHIA TIỀN NHÓM/)).toBeTruthy();
     expect(getByText('Ngày 1: Biển Mỹ Khê & Bán đảo Sơn Trà')).toBeTruthy();

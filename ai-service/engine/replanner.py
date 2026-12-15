@@ -569,10 +569,8 @@ class VistaReplannerEngine:
             tip = matched_secret["timing"]
             proactive = "Tui đã kiểm tra kỹ mái che và điều hòa mát rượi, bạn hoàn toàn yên tâm tận hưởng trọn vẹn từng khoảnh khắc nhé!"
         else:
-            action_desc = "; ".join(changes_summary) if changes_summary else "Đã tối ưu lại lịch trình"
-            reply = (
-                f"✨ Tinh chỉnh xong xuôi theo đúng ý bạn rồi nhé! ({action_desc}). Lộ trình, nhịp di chuyển và ngân sách đã được đồng bộ hóa tức thì!"
-            )
+            action_desc = "; ".join(changes_summary) if changes_summary else "Đã cập nhật lịch trình"
+            reply = f"Đã cập nhật lịch trình theo yêu cầu ({action_desc})."
             tip = matched_secret["timing"]
             proactive = f"Bạn có muốn tui gợi ý thêm {matched_secret['sunset_cafe']} hoặc điểm check-in triệu like phụ cận không?"
 

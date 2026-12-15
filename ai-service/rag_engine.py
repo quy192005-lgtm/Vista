@@ -87,13 +87,15 @@ class DestinationRagEngine:
         matched.sort(key=lambda x: x[0], reverse=True)
         return [item[1] for item in matched[:limit]]
 
+    def _sanitize_answer(self, text: str) -> str:
+        cleaned = re.sub(r"</?(?:verified_destinations|user_query)[^>]*>", "", str(text or ""), flags=re.IGNORECASE)
+        return cleaned.strip()
+
     def _build_grounded_fallback(self, user_question: str, province: str, context_places: List[Dict[str, Any]]) -> str:
         fallback_places_names = ", ".join([p['name'] for p in context_places[:3]])
         return (
-            f"Dạ theo dữ liệu bản địa chuẩn chỉnh của VISTA cho bạn nè! ✨\n"
-            f"Về câu hỏi: '{user_question}' tại {province or 'điểm đến'}:\n"
-            f"Bạn nhất định đừng bỏ qua các địa điểm nổi tiếng như: {fallback_places_names or 'các thắng cảnh di sản địa phương'}.\n"
-            f"💡 Mẹo vui từ AI: Đi chơi nhớ sạc pin 100% để sống ảo cháy máy, và nhớ chuẩn bị chiếc bụng đói để càn quét đặc sản nha!"
+            f"Gợi ý địa điểm cho '{user_question}' tại {province or 'điểm đến'}:\n"
+            f"Bạn có thể tham khảo các điểm nổi bật như: {fallback_places_names or 'các thắng cảnh địa phương'}."
         )
 
     async def generate_grounded_answer(self, user_question: str, province: str = "") -> str:
@@ -144,9 +146,9 @@ class DestinationRagEngine:
                         if res.status_code == 200:
                             data = res.json()
                             msg = data.get("choices", [{}])[0].get("message", {})
-                            answer = msg.get("content", "")
-                            if answer and str(answer).strip():
-                                return answer.strip()
+                            answer = self._sanitize_answer(msg.get("content", ""))
+                            if answer:
+                                return answer
                         if res.status_code in (401, 403, 429, 500, 502, 503, 504):
                             print(f"[RAG Engine] Key rotation triggered (HTTP {res.status_code})")
                             config.rotate_llm_key(api_key)
@@ -162,9 +164,9 @@ class DestinationRagEngine:
                         if resp.status == 200:
                             data = json.loads(resp.read().decode("utf-8"))
                             msg = data.get("choices", [{}])[0].get("message", {})
-                            answer = msg.get("content", "")
-                            if answer and str(answer).strip():
-                                return answer.strip()
+                            answer = self._sanitize_answer(msg.get("content", ""))
+                            if answer:
+                                return answer
             except urllib.error.HTTPError as he:
                 print(f"[RAG Engine] Key rotation triggered (HTTP {he.code})")
                 config.rotate_llm_key(api_key)
@@ -209,7 +211,7 @@ class DestinationRagEngine:
             timeout_s=20.0,
         )
         if answer:
-            return answer
+            return self._sanitize_answer(answer)
 
         return self._build_grounded_fallback(user_question, province, context_places)
 

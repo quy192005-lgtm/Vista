@@ -2401,7 +2401,7 @@ export default function TripsPage() {
                   onChange={(e) => setAutoSeedItinerary(e.target.checked)}
                   style={{ width: 16, height: 16, accentColor: '#0284C7', cursor: 'pointer' }}
                 />
-                <span>✨ Tự động khởi tạo sẵn lịch trình mẫu kèm ảnh minh họa theo điểm đến</span>
+                <span>Khởi tạo sẵn lịch trình mẫu theo điểm đến</span>
               </label>
 
               {/* Action Buttons */}

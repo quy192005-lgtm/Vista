@@ -298,7 +298,7 @@ export function AiPlannerScreen({
           <View style={styles.bannerTopRow}>
             <Text style={styles.bannerEyebrow}>AI CONCIERGE · TRAVEL OPTIMIZER</Text>
             <View style={styles.aiBadgePill}>
-              <Text style={styles.aiBadgePillText}>✨ Gemini 2.5</Text>
+              <Text style={styles.aiBadgePillText}>VISTA Planner</Text>
             </View>
           </View>
           <Text style={styles.bannerTitle}>Gợi Ý Lịch Trình & Chi Phí Thông Minh</Text>
@@ -545,7 +545,7 @@ export function AiPlannerScreen({
               <View style={[styles.badge, !itineraryData.isMockData && styles.badgeLive]}>
                 <View style={[styles.badgeDot, !itineraryData.isMockData && styles.badgeDotLive]} />
                 <Text style={[styles.badgeText, !itineraryData.isMockData && styles.badgeTextLive]}>
-                  {itineraryData.isMockData ? '⚡ Lộ trình chuẩn hóa' : '✨ Gemini 2.5 Flash Live AI'}
+                  {itineraryData.isMockData ? 'Lộ trình chuẩn hóa' : 'Lịch trình đề xuất VISTA'}
                 </Text>
               </View>
               <Text style={styles.previewCost}>
