@@ -115,7 +115,7 @@ public class SecurityConfiguration {
                         "/api/v1/ai/quick-plan",
                         "/api/v1/ai/quick-plan/**")
                     .permitAll()
-                    .requestMatchers(HttpMethod.POST, "/api/v1/map/routes")
+                    .requestMatchers(HttpMethod.POST, "/api/v1/map/routes", "/api/v1/posts/*/share")
                     .permitAll()
                     .requestMatchers(HttpMethod.GET, "/api/v1/posts/*/like")
                     .authenticated()
@@ -129,6 +129,11 @@ public class SecurityConfiguration {
                         "/api/v1/destinations/**",
                         "/api/v1/posts/**",
                         "/api/v1/post-media/*",
+                        "/api/v1/community/categories",
+                        "/api/v1/community/destinations/featured",
+                        "/api/v1/community/provinces/featured",
+                        "/api/v1/community/members",
+                        "/api/v1/community/stats",
                         // W4-TV3-03: preview lời mời — public (deep link / nhập mã)
                         "/api/v1/invitations/*/preview")
                     .permitAll()

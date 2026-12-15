@@ -22,8 +22,15 @@ import org.springframework.transaction.annotation.Transactional;
 public class CommunityService implements PostVisibilityService {
   private static final Set<String> FEELINGS =
       Set.of("HAPPY", "DELIGHTED", "EXCITED", "RELAXED", "GRATEFUL", "CONFIDENT", "SAD", "TIRED");
+  private static final Set<String> VISIBILITIES = Set.of("PUBLIC", "PRIVATE");
+  private static final Set<String> REACTIONS =
+      Set.of("LIKE", "LOVE", "HAHA", "WOW", "SAD", "ANGRY");
   private static final String POST_SELECT =
-      "SELECT p.*,COALESCE(cc.comment_count,0) AS comment_count FROM posts p LEFT JOIN (SELECT c.post_id,count(*) AS comment_count FROM comments c WHERE c.status='VISIBLE' AND c.deleted_at IS NULL AND (c.root_id IS NULL OR EXISTS(SELECT 1 FROM comments root WHERE root.id=c.root_id AND root.status='VISIBLE')) GROUP BY c.post_id) cc ON cc.post_id=p.id ";
+      "SELECT p.*, COALESCE(cc.comment_count,0) AS comment_count, COALESCE(lc.like_count,0) AS like_count, cat.name AS category_name "
+          + "FROM posts p "
+          + "LEFT JOIN (SELECT c.post_id,count(*) AS comment_count FROM comments c WHERE c.status='VISIBLE' AND c.deleted_at IS NULL AND (c.root_id IS NULL OR EXISTS(SELECT 1 FROM comments root WHERE root.id=c.root_id AND root.status='VISIBLE')) GROUP BY c.post_id) cc ON cc.post_id=p.id "
+          + "LEFT JOIN (SELECT post_id,count(*) AS like_count FROM post_likes GROUP BY post_id) lc ON lc.post_id=p.id "
+          + "LEFT JOIN community_categories cat ON cat.slug=p.category_slug ";
   private static final String COMMENT_SELECT =
       "SELECT c.*,COALESCE(rc.reply_count,0) AS reply_count,t.user_id AS target_user_id FROM comments c LEFT JOIN (SELECT root_id,count(*) AS reply_count FROM comments WHERE status='VISIBLE' AND deleted_at IS NULL AND root_id IS NOT NULL GROUP BY root_id) rc ON rc.root_id=c.id LEFT JOIN comments t ON t.id=c.reply_to_id ";
   private static final String ROOT_VISIBLE =
@@ -57,12 +64,20 @@ public class CommunityService implements PostVisibilityService {
     UUID id = row.getObject("id", UUID.class);
     var media =
         db.query(
-            "SELECT id FROM post_media WHERE post_id = ? ORDER BY id",
+            "SELECT id, storage_path FROM post_media WHERE post_id = ? ORDER BY id",
             (r, i) -> {
               UUID mediaId = r.getObject("id", UUID.class);
-              return new Media(mediaId, "/post-media/" + mediaId);
+              String storagePath = r.getString("storage_path");
+              String path =
+                  (storagePath != null
+                          && (storagePath.startsWith("http://")
+                              || storagePath.startsWith("https://")))
+                      ? storagePath
+                      : "/post-media/" + mediaId;
+              return new Media(mediaId, path);
             },
             id);
+    String visibility = row.getString("visibility");
     return new Post(
         id,
         row.getString("body"),
@@ -85,7 +100,73 @@ public class CommunityService implements PostVisibilityService {
                         d.imageUrl(),
                         d.latitude(),
                         d.longitude()))
-            .orElse(null));
+            .orElse(null),
+        row.getString("category_slug"),
+        row.getString("category_name"),
+        visibility == null ? "PUBLIC" : visibility,
+        row.getLong("share_count"),
+        row.getLong("like_count"),
+        false,
+        false);
+  }
+
+  private List<Post> enrichUserFlags(List<Post> items, UUID currentUserId) {
+    if (items.isEmpty()) {
+      return items;
+    }
+    Map<UUID, String> myReactions = new HashMap<>();
+    Set<UUID> savedIds = new HashSet<>();
+    if (currentUserId != null) {
+      db.query(
+          "SELECT post_id, reaction_type FROM post_likes WHERE user_id = ?",
+          rs -> {
+            myReactions.put(rs.getObject("post_id", UUID.class), rs.getString("reaction_type"));
+          },
+          currentUserId);
+      savedIds.addAll(
+          db.queryForList(
+              "SELECT post_id FROM saved_posts WHERE user_id = ?", UUID.class, currentUserId));
+    }
+
+    Map<UUID, Map<String, Long>> countsByPost = new HashMap<>();
+    UUID[] postIds = items.stream().map(Post::id).toArray(UUID[]::new);
+    db.query(
+        "SELECT post_id, reaction_type, count(*) AS cnt FROM post_likes WHERE post_id = ANY(?) GROUP BY post_id, reaction_type",
+        rs -> {
+          UUID pid = rs.getObject("post_id", UUID.class);
+          countsByPost
+              .computeIfAbsent(pid, k -> new LinkedHashMap<>())
+              .put(rs.getString("reaction_type"), rs.getLong("cnt"));
+        },
+        (Object) postIds);
+
+    return items.stream()
+        .map(
+            p -> {
+              String myReact = myReactions.get(p.id());
+              return new Post(
+                  p.id(),
+                  p.body(),
+                  p.version(),
+                  p.createdAt(),
+                  p.updatedAt(),
+                  p.author(),
+                  p.destinationId(),
+                  p.media(),
+                  p.feeling(),
+                  p.commentCount(),
+                  p.destination(),
+                  p.categorySlug(),
+                  p.categoryName(),
+                  p.visibility(),
+                  p.shareCount(),
+                  p.likeCount(),
+                  myReact != null,
+                  savedIds.contains(p.id()),
+                  myReact,
+                  countsByPost.getOrDefault(p.id(), Map.of()));
+            })
+        .toList();
   }
 
   private Comment comment(ResultSet row, int n) throws SQLException {
@@ -123,30 +204,110 @@ public class CommunityService implements PostVisibilityService {
 
   @Transactional(readOnly = true)
   public Page<Post> list(int page, int size) {
+    return list(page, size, null, null, null, null, false, null);
+  }
+
+  @Transactional(readOnly = true)
+  public Page<Post> list(
+      int page,
+      int size,
+      String categorySlug,
+      UUID destinationId,
+      String q,
+      boolean savedOnly,
+      UUID currentUserId) {
+    return list(page, size, categorySlug, destinationId, null, q, savedOnly, currentUserId);
+  }
+
+  @Transactional(readOnly = true)
+  public Page<Post> list(
+      int page,
+      int size,
+      String categorySlug,
+      UUID destinationId,
+      UUID provinceId,
+      String q,
+      boolean savedOnly,
+      UUID currentUserId) {
     pagination(page, size);
+    if (savedOnly && currentUserId == null) {
+      return new Page<>(List.of(), 0, page, size);
+    }
+
+    StringBuilder where = new StringBuilder(" WHERE p.status='VISIBLE' AND p.deleted_at IS NULL");
+    List<Object> params = new ArrayList<>();
+
+    if (currentUserId != null) {
+      where.append(" AND (p.visibility='PUBLIC' OR p.user_id=?)");
+      params.add(currentUserId);
+    } else {
+      where.append(" AND p.visibility='PUBLIC'");
+    }
+
+    if (categorySlug != null && !categorySlug.isBlank() && !"all".equalsIgnoreCase(categorySlug)) {
+      where.append(" AND p.category_slug=?");
+      params.add(categorySlug.trim());
+    }
+
+    if (destinationId != null) {
+      where.append(" AND p.destination_id=?");
+      params.add(destinationId);
+    }
+
+    if (provinceId != null) {
+      where.append(
+          " AND EXISTS(SELECT 1 FROM destinations d WHERE d.id=p.destination_id AND d.province_id=?)");
+      params.add(provinceId);
+    }
+
+    if (q != null && !q.isBlank()) {
+      String pattern = "%" + q.trim() + "%";
+      where.append(
+          " AND (p.body ILIKE ? OR EXISTS(SELECT 1 FROM destinations d WHERE d.id=p.destination_id AND (d.name ILIKE ? OR d.province_name ILIKE ?)))");
+      params.add(pattern);
+      params.add(pattern);
+      params.add(pattern);
+    }
+
+    if (savedOnly) {
+      where.append(
+          " AND EXISTS(SELECT 1 FROM saved_posts sp WHERE sp.post_id=p.id AND sp.user_id=?)");
+      params.add(currentUserId);
+    }
+
+    List<Object> queryParams = new ArrayList<>(params);
+    queryParams.add(size);
+    queryParams.add((long) page * size);
+
     var items =
         db.query(
-            POST_SELECT
-                + "WHERE p.status='VISIBLE' AND p.deleted_at IS NULL ORDER BY p.created_at DESC, p.id DESC LIMIT ? OFFSET ?",
+            POST_SELECT + where + " ORDER BY p.created_at DESC, p.id DESC LIMIT ? OFFSET ?",
             this::post,
-            size,
-            (long) page * size);
-    long total =
-        db.queryForObject(
-            "SELECT count(*) FROM posts WHERE status='VISIBLE' AND deleted_at IS NULL", Long.class);
-    return new Page<>(items, total, page, size);
+            queryParams.toArray());
+    Long total =
+        db.queryForObject("SELECT count(*) FROM posts p" + where, Long.class, params.toArray());
+    return new Page<>(
+        enrichUserFlags(items, currentUserId), total == null ? 0L : total, page, size);
   }
 
   @Transactional(readOnly = true)
   public Post detail(UUID id) {
-    return db
-        .query(
-            POST_SELECT + "WHERE p.id=? AND p.status='VISIBLE' AND p.deleted_at IS NULL",
+    return detail(id, null);
+  }
+
+  @Transactional(readOnly = true)
+  public Post detail(UUID id, UUID currentUserId) {
+    var items =
+        db.query(
+            POST_SELECT
+                + "WHERE p.id=? AND p.status='VISIBLE' AND p.deleted_at IS NULL AND (p.visibility='PUBLIC' OR p.user_id=?)",
             this::post,
-            id)
-        .stream()
-        .findFirst()
-        .orElseThrow(() -> of(NOT_FOUND, "POST_NOT_FOUND", "Không tìm thấy bài đăng công khai."));
+            id,
+            currentUserId);
+    if (items.isEmpty()) {
+      throw of(NOT_FOUND, "POST_NOT_FOUND", "Không tìm thấy bài đăng công khai.");
+    }
+    return enrichUserFlags(items, currentUserId).getFirst();
   }
 
   private Map<String, Object> lockPost(UUID id) {
@@ -178,17 +339,41 @@ public class CommunityService implements PostVisibilityService {
       throw of(CONFLICT, "VERSION_CONFLICT", "Nội dung đã thay đổi. Hãy tải lại trước khi sửa.");
   }
 
+  private String normalizeCategorySlug(String raw) {
+    if (raw == null || raw.isBlank()) return null;
+    String slug = raw.trim().toLowerCase(Locale.ROOT);
+    if (!Boolean.TRUE.equals(
+        db.queryForObject(
+            "SELECT EXISTS(SELECT 1 FROM community_categories WHERE slug=?)",
+            Boolean.class,
+            slug))) {
+      throw of(BAD_REQUEST, "INVALID_CATEGORY", "Chủ đề bài viết không hợp lệ.");
+    }
+    return slug;
+  }
+
+  private static String normalizeVisibility(String raw) {
+    if (raw == null || raw.isBlank()) return "PUBLIC";
+    String v = raw.trim().toUpperCase(Locale.ROOT);
+    if (!VISIBILITIES.contains(v)) {
+      throw of(BAD_REQUEST, "INVALID_VISIBILITY", "Quyền riêng tư không hợp lệ.");
+    }
+    return v;
+  }
+
   @Transactional
   public Post create(UUID user, CreatePost input) {
     String text = body(input.body(), 4000);
     if (input.feeling() != null && !FEELINGS.contains(input.feeling()))
       throw of(BAD_REQUEST, "INVALID_FEELING", "Cảm xúc không hợp lệ.");
+    String categorySlug = normalizeCategorySlug(input.categorySlug());
+    String visibility = normalizeVisibility(input.visibility());
     List<UUID> uploads = input.uploadIds() == null ? List.of() : input.uploadIds();
     if (input.clientRequestId() == null
-        || uploads.size() > 4
+        || uploads.size() > 8
         || uploads.stream().anyMatch(Objects::isNull)
         || new HashSet<>(uploads).size() != uploads.size())
-      throw of(BAD_REQUEST, "INVALID_POST", "Mỗi bài có tối đa 4 ảnh và cần mã gửi bài hợp lệ.");
+      throw of(BAD_REQUEST, "INVALID_POST", "Mỗi bài có tối đa 8 ảnh và cần mã gửi bài hợp lệ.");
     String hash;
     try {
       hash =
@@ -201,7 +386,10 @@ public class CommunityService implements PostVisibilityService {
                                   + input.destinationId()
                                   + "\n"
                                   + uploads
-                                  + (input.feeling() == null ? "" : "\n" + input.feeling()))
+                                  + (input.feeling() == null ? "" : "\n" + input.feeling())
+                                  + (categorySlug == null ? "" : "\n" + categorySlug)
+                                  + "\n"
+                                  + visibility)
                               .getBytes(StandardCharsets.UTF_8)));
     } catch (Exception ex) {
       throw new IllegalStateException(ex);
@@ -222,7 +410,9 @@ public class CommunityService implements PostVisibilityService {
             CONFLICT,
             "REQUEST_REUSED",
             "Mã gửi đã được dùng cho nội dung khác. Hãy làm mới bản nháp.");
-      return db.query(POST_SELECT + "WHERE p.id=?", this::post, row.get("id")).getFirst();
+      return enrichUserFlags(
+              db.query(POST_SELECT + "WHERE p.id=?", this::post, row.get("id")), user)
+          .getFirst();
     }
     if (input.destinationId() != null
         && destinations.findPublishedById(input.destinationId()).isEmpty())
@@ -231,14 +421,16 @@ public class CommunityService implements PostVisibilityService {
     // New posts are public in the basic week-3 feed; future moderation can hide them via the
     // boundary.
     db.update(
-        "INSERT INTO posts(id,user_id,destination_id,body,status,client_request_id,request_hash,feeling) VALUES (?,?,?,?,'VISIBLE',?,?,?)",
+        "INSERT INTO posts(id,user_id,destination_id,body,status,client_request_id,request_hash,feeling,category_slug,visibility) VALUES (?,?,?,?,'VISIBLE',?,?,?,?,?)",
         id,
         user,
         input.destinationId(),
         text,
         input.clientRequestId(),
         hash,
-        input.feeling());
+        input.feeling(),
+        categorySlug,
+        visibility);
     for (UUID upload : uploads) {
       var found =
           db.queryForList(
@@ -259,7 +451,7 @@ public class CommunityService implements PostVisibilityService {
           row.get("mime_type"));
       db.update("UPDATE community_uploads SET status='ATTACHED',post_id=? WHERE id=?", id, upload);
     }
-    return detail(id);
+    return detail(id, user);
   }
 
   @Transactional
@@ -283,13 +475,23 @@ public class CommunityService implements PostVisibilityService {
         && input.destinationId() != null
         && destinations.findPublishedById(input.destinationId()).isEmpty())
       throw of(BAD_REQUEST, "DESTINATION_NOT_FOUND", "Địa điểm chưa được công bố.");
+    String categorySlug =
+        input.categorySupplied()
+            ? normalizeCategorySlug(input.categorySlug())
+            : (String) row.get("category_slug");
+    String visibility =
+        input.visibilitySupplied()
+            ? normalizeVisibility(input.visibility())
+            : (String) row.get("visibility");
     db.update(
-        "UPDATE posts SET body=?,destination_id=?,feeling=?,version=version+1,updated_at=now() WHERE id=?",
+        "UPDATE posts SET body=?,destination_id=?,feeling=?,category_slug=?,visibility=?,version=version+1,updated_at=now() WHERE id=?",
         body(input.body, 4000),
         input.destinationSupplied() ? input.destinationId() : row.get("destination_id"),
         input.feelingSupplied() ? input.feeling() : row.get("feeling"),
+        categorySlug,
+        visibility == null ? "PUBLIC" : visibility,
         id);
-    return detail(id);
+    return detail(id, user);
   }
 
   @Transactional
@@ -377,17 +579,67 @@ public class CommunityService implements PostVisibilityService {
 
   @Transactional
   public PostLike setLiked(UUID user, UUID postId, boolean liked) {
+    return setLiked(user, postId, liked, "LIKE");
+  }
+
+  @Transactional
+  public PostLike setLiked(UUID user, UUID postId, boolean liked, String rawReactionType) {
     lockPost(postId);
     visiblePost(postId);
     if (liked) {
+      String reactionType =
+          (rawReactionType == null || rawReactionType.isBlank())
+              ? "LIKE"
+              : rawReactionType.trim().toUpperCase(Locale.ROOT);
+      if (!REACTIONS.contains(reactionType)) {
+        throw of(BAD_REQUEST, "INVALID_REACTION", "Loại cảm xúc không hợp lệ.");
+      }
       db.update(
-          "INSERT INTO post_likes(post_id,user_id) VALUES (?,?) ON CONFLICT (post_id,user_id) DO NOTHING",
+          "INSERT INTO post_likes(post_id,user_id,reaction_type,updated_at) VALUES (?,?,?,now()) "
+              + "ON CONFLICT (post_id,user_id) DO UPDATE SET reaction_type=EXCLUDED.reaction_type, updated_at=now()",
           postId,
-          user);
+          user,
+          reactionType);
     } else {
       db.update("DELETE FROM post_likes WHERE post_id=? AND user_id=?", postId, user);
     }
     return likeState(user, postId);
+  }
+
+  @Transactional(readOnly = true)
+  public ReactionSummary getReactions(UUID postId, UUID currentUserId) {
+    visiblePost(postId);
+    Map<String, Long> counts = new LinkedHashMap<>();
+    db.query(
+        "SELECT reaction_type, count(*) AS cnt FROM post_likes WHERE post_id = ? GROUP BY reaction_type ORDER BY cnt DESC",
+        rs -> {
+          counts.put(rs.getString("reaction_type"), rs.getLong("cnt"));
+        },
+        postId);
+    long total = counts.values().stream().mapToLong(Long::longValue).sum();
+    String myReaction =
+        currentUserId == null
+            ? null
+            : db
+                .queryForList(
+                    "SELECT reaction_type FROM post_likes WHERE post_id = ? AND user_id = ?",
+                    String.class,
+                    postId,
+                    currentUserId)
+                .stream()
+                .findFirst()
+                .orElse(null);
+    List<ReactionUser> usersList =
+        db.query(
+            "SELECT pl.user_id, pl.reaction_type FROM post_likes pl WHERE pl.post_id = ? ORDER BY pl.updated_at DESC LIMIT 50",
+            (rs, i) -> {
+              UUID uid = rs.getObject("user_id", UUID.class);
+              Author a = author(uid);
+              return new ReactionUser(
+                  uid, a.displayName(), a.avatarUrl(), rs.getString("reaction_type"));
+            },
+            postId);
+    return new ReactionSummary(postId, total, myReaction, counts, usersList);
   }
 
   @Transactional
@@ -535,5 +787,170 @@ public class CommunityService implements PostVisibilityService {
     db.update(
         "UPDATE posts SET status=status_before_hidden,status_before_hidden=NULL,version=version+1,updated_at=now() WHERE id=?",
         postId);
+  }
+
+  @Transactional
+  public SaveState setSaved(UUID user, UUID postId, boolean saved) {
+    visiblePost(postId);
+    if (saved) {
+      db.update(
+          "INSERT INTO saved_posts(post_id,user_id) VALUES (?,?) ON CONFLICT (post_id,user_id) DO NOTHING",
+          postId,
+          user);
+    } else {
+      db.update("DELETE FROM saved_posts WHERE post_id=? AND user_id=?", postId, user);
+    }
+    return new SaveState(postId, saved);
+  }
+
+  @Transactional
+  public ShareResult incrementShare(UUID postId) {
+    visiblePost(postId);
+    Long count =
+        db.queryForObject(
+            "UPDATE posts SET share_count = share_count + 1 WHERE id=? AND status='VISIBLE' AND deleted_at IS NULL RETURNING share_count",
+            Long.class,
+            postId);
+    return new ShareResult(postId, count == null ? 0L : count);
+  }
+
+  @Transactional(readOnly = true)
+  public List<CategorySummary> listCategories(UUID currentUserId) {
+    return db.query(
+        "SELECT c.id, c.slug, c.name, c.icon_key, c.description, "
+            + "(SELECT count(*) FROM posts p WHERE p.category_slug = c.slug AND p.status='VISIBLE' AND p.deleted_at IS NULL AND p.visibility='PUBLIC') AS post_count, "
+            + "(SELECT count(*) FROM user_followed_categories ufc WHERE ufc.category_slug = c.slug) AS follower_count, "
+            + "(CASE WHEN ?::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM user_followed_categories ufc WHERE ufc.category_slug = c.slug AND ufc.user_id = ?::uuid) THEN true ELSE false END) AS followed "
+            + "FROM community_categories c "
+            + "ORDER BY c.sort_order ASC, c.name ASC",
+        (rs, i) ->
+            new CategorySummary(
+                rs.getObject("id", UUID.class),
+                rs.getString("slug"),
+                rs.getString("name"),
+                rs.getString("icon_key"),
+                rs.getString("description"),
+                rs.getLong("post_count"),
+                rs.getLong("follower_count"),
+                rs.getBoolean("followed")),
+        currentUserId,
+        currentUserId);
+  }
+
+  @Transactional
+  public FollowState setCategoryFollowed(UUID userId, String slug, boolean followed) {
+    String normalized = normalizeCategorySlug(slug);
+    if (normalized == null) {
+      throw of(BAD_REQUEST, "INVALID_CATEGORY", "Chủ đề bài viết không hợp lệ.");
+    }
+    if (followed) {
+      db.update(
+          "INSERT INTO user_followed_categories(user_id, category_slug) VALUES (?,?) ON CONFLICT (user_id, category_slug) DO NOTHING",
+          userId,
+          normalized);
+    } else {
+      db.update(
+          "DELETE FROM user_followed_categories WHERE user_id=? AND category_slug=?",
+          userId,
+          normalized);
+    }
+    Long followerCount =
+        db.queryForObject(
+            "SELECT count(*) FROM user_followed_categories WHERE category_slug=?",
+            Long.class,
+            normalized);
+    return new FollowState(normalized, followed, followerCount == null ? 0L : followerCount);
+  }
+
+  @Transactional(readOnly = true)
+  public List<FeaturedDestination> listFeaturedDestinations(
+      UUID currentUserId, String q, int limit) {
+    int safeLimit = Math.max(1, Math.min(limit, 50));
+    String search = (q == null || q.isBlank()) ? null : "%" + q.trim() + "%";
+    return db.query(
+        "SELECT d.id, d.name, pr.name AS province_name, d.description, "
+            + "(SELECT di.storage_path FROM destination_images di WHERE di.destination_id = d.id ORDER BY di.sort_order ASC, di.id ASC LIMIT 1) AS image_url, "
+            + "(SELECT count(*) FROM posts p WHERE p.destination_id = d.id AND p.status='VISIBLE' AND p.deleted_at IS NULL AND p.visibility='PUBLIC') AS post_count, "
+            + "(SELECT count(*) FROM favorites f WHERE f.destination_id = d.id) AS favorite_count, "
+            + "(CASE WHEN ?::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM favorites f WHERE f.destination_id = d.id AND f.user_id = ?::uuid) THEN true ELSE false END) AS favorited "
+            + "FROM destinations d "
+            + "LEFT JOIN provinces pr ON pr.id = d.province_id "
+            + "WHERE d.status = 'PUBLISHED' "
+            + "AND (?::text IS NULL OR d.name ILIKE ?::text OR pr.name ILIKE ?::text) "
+            + "ORDER BY post_count DESC, favorite_count DESC, d.name ASC LIMIT ?",
+        (rs, i) ->
+            new FeaturedDestination(
+                rs.getObject("id", UUID.class),
+                rs.getString("name"),
+                rs.getString("province_name"),
+                rs.getString("description"),
+                rs.getString("image_url"),
+                rs.getLong("post_count"),
+                rs.getLong("favorite_count"),
+                rs.getBoolean("favorited")),
+        currentUserId,
+        currentUserId,
+        search,
+        search,
+        search,
+        safeLimit);
+  }
+
+  @Transactional(readOnly = true)
+  public CommunityStats getCommunityStats() {
+    Long memberCount =
+        db.queryForObject("SELECT count(*) FROM users WHERE status = 'ACTIVE'", Long.class);
+    Long postCount =
+        db.queryForObject(
+            "SELECT count(*) FROM posts WHERE status='VISIBLE' AND deleted_at IS NULL AND visibility='PUBLIC'",
+            Long.class);
+    List<UUID> recentAuthorIds =
+        db.queryForList(
+            "SELECT DISTINCT user_id FROM (SELECT user_id, max(created_at) AS last_post FROM posts WHERE status='VISIBLE' AND deleted_at IS NULL AND visibility='PUBLIC' GROUP BY user_id ORDER BY last_post DESC LIMIT 4) t",
+            UUID.class);
+    List<Author> recentAuthors = recentAuthorIds.stream().map(this::author).toList();
+    return new CommunityStats(
+        memberCount == null ? 0L : memberCount, postCount == null ? 0L : postCount, recentAuthors);
+  }
+
+  @Transactional(readOnly = true)
+  public List<FeaturedProvince> listFeaturedProvinces(int limit) {
+    int safeLimit = Math.max(1, Math.min(limit, 30));
+    return db.query(
+        "SELECT pr.id, pr.name, "
+            + "(SELECT di.storage_path FROM destinations d2 JOIN destination_images di ON di.destination_id = d2.id WHERE d2.province_id = pr.id AND d2.status = 'PUBLISHED' ORDER BY di.sort_order ASC, di.id ASC LIMIT 1) AS image_url, "
+            + "count(DISTINCT p.id) AS post_count "
+            + "FROM provinces pr "
+            + "JOIN destinations d ON d.province_id = pr.id AND d.status = 'PUBLISHED' "
+            + "LEFT JOIN posts p ON p.destination_id = d.id AND p.status = 'VISIBLE' AND p.deleted_at IS NULL AND p.visibility = 'PUBLIC' "
+            + "GROUP BY pr.id, pr.name "
+            + "ORDER BY post_count DESC, pr.name ASC LIMIT ?",
+        (rs, i) ->
+            new FeaturedProvince(
+                rs.getObject("id", UUID.class),
+                rs.getString("name"),
+                rs.getString("image_url"),
+                rs.getLong("post_count")),
+        safeLimit);
+  }
+
+  @Transactional(readOnly = true)
+  public List<CommunityMember> listMembers(int limit) {
+    int safeLimit = Math.max(1, Math.min(limit, 50));
+    return db.query(
+        "SELECT u.id, u.display_name, u.avatar_url, "
+            + "(SELECT count(*) FROM posts p WHERE p.user_id = u.id AND p.status = 'VISIBLE' AND p.deleted_at IS NULL AND p.visibility = 'PUBLIC') AS post_count "
+            + "FROM users u "
+            + "WHERE u.status = 'ACTIVE' "
+            + "ORDER BY post_count DESC, u.created_at DESC LIMIT ?",
+        (rs, i) ->
+            new CommunityMember(
+                rs.getObject("id", UUID.class),
+                rs.getString("display_name") == null || rs.getString("display_name").isBlank()
+                    ? "Người dùng VISTA"
+                    : rs.getString("display_name"),
+                rs.getString("avatar_url"),
+                rs.getLong("post_count")),
+        safeLimit);
   }
 }

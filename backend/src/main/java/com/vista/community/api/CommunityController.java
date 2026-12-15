@@ -5,8 +5,11 @@ import com.vista.community.api.CommunityModels.*;
 import com.vista.community.application.CommunityService;
 import com.vista.community.application.CommunityUploads;
 import jakarta.validation.Valid;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.*;
+import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.web.ErrorResponseException;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -25,15 +28,37 @@ public class CommunityController {
     this.current = current;
   }
 
+  private Optional<UUID> optionalUserId() {
+    try {
+      return Optional.ofNullable(current.getCurrentUserId());
+    } catch (AuthenticationCredentialsNotFoundException ignored) {
+      return Optional.empty();
+    }
+  }
+
   @GetMapping("/posts")
   public Page<Post> list(
-      @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
-    return service.list(page, size);
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int size,
+      @RequestParam(required = false) String category,
+      @RequestParam(required = false) UUID destinationId,
+      @RequestParam(required = false) UUID provinceId,
+      @RequestParam(required = false) String q,
+      @RequestParam(defaultValue = "false") boolean savedOnly) {
+    return service.list(
+        page,
+        size,
+        category,
+        destinationId,
+        provinceId,
+        q,
+        savedOnly,
+        optionalUserId().orElse(null));
   }
 
   @GetMapping("/posts/{id}")
   public Post detail(@PathVariable UUID id) {
-    return service.detail(id);
+    return service.detail(id, optionalUserId().orElse(null));
   }
 
   @PostMapping("/posts")
@@ -81,13 +106,70 @@ public class CommunityController {
   }
 
   @PutMapping("/posts/{id}/like")
-  public PostLike like(@PathVariable UUID id) {
-    return service.setLiked(current.getCurrentUserId(), id, true);
+  public PostLike like(@PathVariable UUID id, @RequestBody(required = false) ReactionRequest body) {
+    return service.setLiked(
+        current.getCurrentUserId(), id, true, body == null ? "LIKE" : body.reactionType());
+  }
+
+  @GetMapping("/posts/{id}/reactions")
+  public ReactionSummary reactions(@PathVariable UUID id) {
+    return service.getReactions(id, optionalUserId().orElse(null));
   }
 
   @DeleteMapping("/posts/{id}/like")
   public PostLike unlike(@PathVariable UUID id) {
     return service.setLiked(current.getCurrentUserId(), id, false);
+  }
+
+  @PutMapping("/posts/{id}/save")
+  public SaveState save(@PathVariable UUID id) {
+    return service.setSaved(current.getCurrentUserId(), id, true);
+  }
+
+  @DeleteMapping("/posts/{id}/save")
+  public SaveState unsave(@PathVariable UUID id) {
+    return service.setSaved(current.getCurrentUserId(), id, false);
+  }
+
+  @PostMapping("/posts/{id}/share")
+  public ShareResult share(@PathVariable UUID id) {
+    return service.incrementShare(id);
+  }
+
+  @GetMapping("/community/categories")
+  public List<CategorySummary> categories() {
+    return service.listCategories(optionalUserId().orElse(null));
+  }
+
+  @PutMapping("/community/categories/{slug}/follow")
+  public FollowState followCategory(@PathVariable String slug) {
+    return service.setCategoryFollowed(current.getCurrentUserId(), slug, true);
+  }
+
+  @DeleteMapping("/community/categories/{slug}/follow")
+  public FollowState unfollowCategory(@PathVariable String slug) {
+    return service.setCategoryFollowed(current.getCurrentUserId(), slug, false);
+  }
+
+  @GetMapping("/community/destinations/featured")
+  public List<FeaturedDestination> featuredDestinations(
+      @RequestParam(required = false) String q, @RequestParam(defaultValue = "20") int limit) {
+    return service.listFeaturedDestinations(optionalUserId().orElse(null), q, limit);
+  }
+
+  @GetMapping("/community/stats")
+  public CommunityStats stats() {
+    return service.getCommunityStats();
+  }
+
+  @GetMapping("/community/provinces/featured")
+  public List<FeaturedProvince> featuredProvinces(@RequestParam(defaultValue = "5") int limit) {
+    return service.listFeaturedProvinces(limit);
+  }
+
+  @GetMapping("/community/members")
+  public List<CommunityMember> members(@RequestParam(defaultValue = "30") int limit) {
+    return service.listMembers(limit);
   }
 
   @PatchMapping("/posts/{id}/comments/{commentId}")
