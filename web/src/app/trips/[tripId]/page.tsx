@@ -3045,37 +3045,26 @@ export default function TripDetailPage() {
     return (
       <div className={styles.tripDetailPage}>
         <div className={styles.container} style={{ paddingTop: '60px', textAlign: 'center', maxWidth: '640px', margin: '0 auto' }}>
-          <div style={{ background: '#FEF2F2', border: '1.5px solid #FECACA', borderRadius: '24px', padding: '36px 28px', boxShadow: '0 10px 32px rgba(239, 68, 68, 0.08)' }}>
+          <div style={{ background: '#FFFFFF', border: '1.5px solid #FECACA', borderRadius: '24px', padding: '40px 32px', boxShadow: '0 10px 32px rgba(239, 68, 68, 0.08)' }}>
             <div style={{ fontSize: '52px', marginBottom: '12px' }}>🔒</div>
             <span style={{ display: 'inline-block', background: '#FEE2E2', color: '#DC2626', fontWeight: 800, fontSize: '12px', padding: '5px 14px', borderRadius: '999px', marginBottom: '14px', letterSpacing: '0.05em' }}>
-              403 FORBIDDEN · TIÊU CHÍ NGHIỆM THU TUẦN 2
+              CHUYẾN ĐI RIÊNG TƯ
             </span>
-            <h2 style={{ fontSize: '22px', fontWeight: 800, color: '#991B1B', margin: '0 0 10px 0' }}>
-              Quyền truy cập bị từ chối (403 Forbidden)
+            <h2 style={{ fontSize: '22px', fontWeight: 800, color: '#0F172A', margin: '0 0 10px 0' }}>
+              Bạn không có quyền truy cập chuyến đi này
             </h2>
-            <p style={{ color: '#7F1D1D', fontSize: '14.5px', lineHeight: '1.6', margin: '0 0 20px 0' }}>
-              Chuyến đi này được đặt ở chế độ <strong>Riêng tư (visibility = PRIVATE)</strong>. Bạn đang xem với tư cách người ngoài nên hệ thống <strong>chặn không cho xem nội dung</strong>.
+            <p style={{ color: '#475569', fontSize: '14.5px', lineHeight: '1.6', margin: '0 0 24px 0' }}>
+              Chuyến đi này đang được đặt ở chế độ <strong>Riêng tư</strong>. Chỉ trưởng nhóm và những thành viên được mời mới có thể xem lịch trình và thông tin chi tiết.
             </p>
 
-            {/* Validation Banner explaining this is a SUCCESSFUL PASS */}
-            <div style={{ background: '#F0FDF4', border: '1.5px solid #86EFAC', borderRadius: '16px', padding: '14px 18px', textAlign: 'left', marginBottom: '22px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#16A34A', fontWeight: 800, fontSize: '14px', marginBottom: '4px' }}>
-                <span style={{ fontSize: '18px' }}>✅</span>
-                <span>CHÚC MỪNG: BẠN ĐÃ ĐẠT TIÊU CHÍ NGHIỆM THU TUẦN 2!</span>
-              </div>
-              <p style={{ margin: 0, fontSize: '13px', color: '#15803D', lineHeight: '1.5' }}>
-                Tiêu chí kiểm thử quy định: <em>&ldquo;Đăng nhập bằng tài khoản người ngoài → mở link chuyến riêng tư → <strong>phải không xem được</strong> (tiêu chí nghiệm thu chính)&rdquo;</em>. Màn hình 403 này chứng minh hệ thống phân quyền của bạn hoạt động hoàn toàn chính xác!
-              </p>
-            </div>
-
-            <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
               <Link
-                href="/trips/trip-danang-2026"
+                href="/trips"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '8px',
-                  padding: '11px 20px',
+                  padding: '11px 22px',
                   background: '#0284C7',
                   color: '#FFFFFF',
                   borderRadius: '12px',
@@ -3084,16 +3073,16 @@ export default function TripDetailPage() {
                   textDecoration: 'none',
                 }}
               >
-                <span>← Trở lại chuyến đi Đà Nẵng để xem Lịch trình & Thành viên</span>
+                <span>← Quay lại danh sách chuyến đi</span>
               </Link>
               <Link
-                href="/trips"
+                href="/discover"
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '8px',
                   padding: '11px 18px',
-                  background: '#FFFFFF',
+                  background: '#F8FAFC',
                   color: '#475569',
                   border: '1px solid #CBD5E1',
                   borderRadius: '12px',
@@ -3102,7 +3091,7 @@ export default function TripDetailPage() {
                   textDecoration: 'none',
                 }}
               >
-                <span>Danh sách chuyến đi</span>
+                <span>Khám phá điểm đến</span>
               </Link>
             </div>
           </div>
