@@ -1,26 +1,28 @@
 /* ─── VISTA UNIFIED GLOBAL NAVBAR STYLES ───────────────────────────────── */
 .navbarWrapper {
   width: 100%;
-  background: #ffffff;
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   position: sticky;
   top: 0;
   z-index: 1000;
-  border-bottom: 1px solid rgba(226, 232, 240, 0.9);
-  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
-  height: 65px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.5);
+  box-shadow: 0 1px 12px rgba(15, 23, 42, 0.06);
+  height: 64px;
   box-sizing: border-box;
 }
 
 .navbarContainer {
-  max-width: 1320px;
+  max-width: 1280px;
   margin: 0 auto;
-  padding: 0 24px;
+  padding: 0 20px;
   height: 64px;
   box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
 }
 
 /* ─── BRAND LOGO ──────────────────────────────────────────────────────── */
@@ -110,7 +112,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 13px;
+  padding: 7px 11px;
   font-size: 13.5px;
   font-weight: 600;
   color: #475569;
@@ -127,25 +129,14 @@
 }
 
 .navLink:hover {
-  color: #0284c7;
-  background: rgba(2, 132, 199, 0.06);
+  color: #2563EB;
+  background: rgba(37, 99, 235, 0.06);
 }
 
 .navLinkActive {
-  color: #0284c7;
-  background: rgba(2, 132, 199, 0.09);
+  color: #2563EB;
+  background: #EFF6FF;
   font-weight: 700;
-}
-
-.navLinkActive::after {
-  content: '';
-  position: absolute;
-  bottom: 2px;
-  left: 14px;
-  right: 14px;
-  height: 2px;
-  background: #0284c7;
-  border-radius: 99px;
 }
 
 .navIcon {
@@ -198,14 +189,13 @@
 }
 
 .langSelector {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  width: 74px;
-  padding: 7px 8px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  gap: 6px;
+  padding: 7px 11px;
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px solid rgba(203, 213, 225, 0.85);
   border-radius: 999px;
   font-size: 12.5px;
   font-weight: 600;
@@ -468,13 +458,31 @@
   box-shadow: 0 3px 10px rgba(2, 132, 199, 0.12);
 }
 
+.userAvatarWrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.userAvatarOnlineDot {
+  position: absolute;
+  bottom: -1px;
+  right: -1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #10B981;
+  border: 1.5px solid #FFFFFF;
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.25);
+}
+
 .userAvatar {
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #0284C7 0%, #0369A1 100%);
+  background: linear-gradient(135deg, #2563EB 0%, #0284C7 100%);
   color: #FFFFFF;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   display: flex;
   align-items: center;
@@ -495,10 +503,26 @@
   font-size: 13px;
   font-weight: 650;
   color: #1E293B;
-  max-width: 120px;
+  max-width: 112px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (max-width: 1220px) {
+  .navLink {
+    padding: 6px 9px;
+    font-size: 13px;
+  }
+
+  .userName {
+    max-width: 84px;
+  }
+
+  .btnCreateTrip {
+    padding: 8px 12px;
+    font-size: 13px;
+  }
 }
 
 .profileDropdown {

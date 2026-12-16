@@ -41,8 +41,17 @@ import {
   Wallet,
   Loader2,
   CreditCard,
+  Clock,
+  SlidersHorizontal,
+  Sun,
+  CloudSun,
+  Cloud,
+  CloudRain,
+  CloudFog,
 } from 'lucide-react';
 import { SkeletonCardGrid } from '@/components/common/Skeleton';
+import { getTripItinerary } from '@/services/itineraryService';
+import { fetchLiveWeatherAdvice } from '@/services/weatherService';
 import {
   POPULAR_DESTINATIONS,
   getSampleItineraryForDestination,
@@ -624,14 +633,26 @@ export default function TripsPage() {
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('list');
   const [dateFilter, setDateFilter] = useState<DateFilterType>('all');
   const [dateDropdownOpen, setDateDropdownOpen] = useState(false);
+  const [roleFilter, setRoleFilter] = useState<'ALL' | 'OWNER' | 'MEMBER'>('ALL');
+  const [sortOrder, setSortOrder] = useState<'DEFAULT' | 'DATE_ASC' | 'BUDGET_DESC'>('DEFAULT');
+  const [advancedFilterOpen, setAdvancedFilterOpen] = useState(false);
+  const [tripWeatherMap, setTripWeatherMap] = useState<Record<string, { temp: number; weatherCode: number }>>({});
   const [activeMenuTripId, setActiveMenuTripId] = useState<string | null>(null);
   const [imageErrors, setImageErrors] = useState<Record<string, boolean>>({});
   const dateDropdownRef = useRef<HTMLDivElement>(null);
+  const advancedFilterRef = useRef<HTMLDivElement>(null);
+  const tripsFetchGenRef = useRef(0);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (dateDropdownRef.current && !dateDropdownRef.current.contains(e.target as Node)) {
         setDateDropdownOpen(false);
+      }
+      if (advancedFilterRef.current && !advancedFilterRef.current.contains(e.target as Node)) {
+        setAdvancedFilterOpen(false);
+      }
+      if (!(e.target as Element)?.closest?.('[data-card-menu="true"]')) {
+        setActiveMenuTripId(null);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -1003,6 +1024,9 @@ export default function TripsPage() {
         setShowCreateModal(false);
         setShowJoinModal(false);
         setShowVoteModal(false);
+        setActiveMenuTripId(null);
+        setDateDropdownOpen(false);
+        setAdvancedFilterOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -1066,8 +1090,11 @@ export default function TripsPage() {
   };
 
   // Load trips exclusively from PostgreSQL Database via Spring Boot API
-  const fetchTripsFromBackend = async () => {
-    setIsSyncingTrips(true);
+  const fetchTripsFromBackend = async (silent = false) => {
+    const fetchGen = ++tripsFetchGenRef.current;
+    if (!silent) {
+      setIsSyncingTrips(true);
+    }
     try {
       const token = localStorage.getItem('vista_token');
       if (!token) {
@@ -1090,24 +1117,47 @@ export default function TripsPage() {
             const eDt = parseTripLocalDate(end);
             if (sDt && eDt && eDt.getTime() >= sDt.getTime()) {
               const diffDays = Math.max(1, Math.round((eDt.getTime() - sDt.getTime()) / (1000 * 60 * 60 * 24)) + 1);
-              durationBadge = `${diffDays} ngày`;
+              const nights = Math.max(0, diffDays - 1);
+              durationBadge = diffDays > 1 ? `${diffDays} ngày ${nights} đêm` : '1 ngày';
             }
           }
 
+          const memberPalette = ['#2563EB', '#0D9488', '#6366F1', '#D97706'];
+          const computeInitials = (rawName?: string, fallbackCode = 'TV') => {
+            const cleaned = (rawName || '').replace(/\s*\([^)]*\)/g, '').trim();
+            if (!cleaned) return fallbackCode;
+            const parts = cleaned.split(/\s+/);
+            if (parts.length >= 2) {
+              return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+            }
+            return cleaned.slice(0, 2).toUpperCase();
+          };
           const mappedMembers: TripMember[] = Array.isArray(st.members) && st.members.length > 0
-            ? st.members.map((m: any) => ({
-                name: m.displayName || m.name || (m.role === 'OWNER' ? 'Trưởng nhóm' : 'Thành viên'),
-                avatar: (m.displayName || m.name || 'TV').slice(0, 2).toUpperCase(),
-                color: m.role === 'OWNER' ? '#0284c7' : '#10b981',
-                role: m.role === 'OWNER' ? 'Trưởng nhóm' : 'Thành viên',
-                userId: m.userId,
-                email: m.email,
-              }))
+            ? st.members.map((m: { userId?: string; displayName?: string; name?: string; role?: string; email?: string }, mIdx: number) => {
+                const isSelf = Boolean(activeUid && m.userId && String(m.userId).toLowerCase() === activeUid);
+                const resolvedName =
+                  m.displayName ||
+                  m.name ||
+                  (isSelf ? activeUser?.displayName : undefined) ||
+                  (m.role === 'OWNER' ? 'Trưởng nhóm' : 'Thành viên');
+                const fallbackLetters = m.role === 'OWNER' ? 'TN' : 'TV';
+                return {
+                  name: resolvedName,
+                  avatar:
+                    m.displayName || m.name || (isSelf && activeUser?.displayName)
+                      ? computeInitials(resolvedName, fallbackLetters)
+                      : fallbackLetters,
+                  color: memberPalette[mIdx % memberPalette.length],
+                  role: m.role === 'OWNER' ? 'Trưởng nhóm' : 'Thành viên',
+                  userId: m.userId,
+                  email: m.email,
+                };
+              })
             : [
                 {
-                  name: isOwner ? (currentUser?.displayName || 'Trưởng nhóm') : 'Trưởng nhóm',
-                  avatar: (currentUser?.displayName || 'TN').slice(0, 2).toUpperCase(),
-                  color: '#0284c7',
+                  name: isOwner ? (activeUser?.displayName || 'Trưởng nhóm') : 'Trưởng nhóm',
+                  avatar: computeInitials(isOwner ? activeUser?.displayName : undefined, 'TN'),
+                  color: '#2563EB',
                   role: 'Trưởng nhóm',
                   userId: st.ownerId,
                 },
@@ -1156,7 +1206,87 @@ export default function TripsPage() {
             ],
           };
         });
+        if (tripsFetchGenRef.current !== fetchGen) return;
         setTripsList(mapped);
+
+        // Hydrate real itinerary timeline nodes in prioritized batches of 5 so top visible cards paint immediately
+        const uuidTrips = mapped.filter((t) =>
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t.id)
+        );
+        if (uuidTrips.length > 0) {
+          void (async () => {
+            const batchSize = 5;
+            for (let i = 0; i < uuidTrips.length; i += batchSize) {
+              if (tripsFetchGenRef.current !== fetchGen) return;
+              const batch = uuidTrips.slice(i, i + batchSize);
+              const results = await Promise.allSettled(
+                batch.map(async (t) => {
+                  const itRes = await getTripItinerary(t.id);
+                  if (Array.isArray(itRes?.days) && itRes.days.length > 0) {
+                    const daysFormatted = itRes.days.map((d) => ({
+                      dayNumber: d.dayNumber,
+                      dateStr: d.tripDate,
+                      title:
+                        d.activities?.[0]?.destinationName ||
+                        d.activities?.[0]?.customStopName ||
+                        d.activities?.[0]?.note ||
+                        `Ngày ${d.dayNumber}`,
+                      activities: (d.activities || []).map((a) => ({
+                        id: a.id,
+                        title: a.destinationName || a.customStopName || a.note || 'Tham quan & khám phá',
+                      })),
+                    }));
+                    return { tripId: t.id, days: daysFormatted };
+                  }
+                  return null;
+                })
+              );
+              if (tripsFetchGenRef.current !== fetchGen) return;
+              const updates = new Map<string, TripItem['itineraryDays']>();
+              results.forEach((r) => {
+                if (r.status === 'fulfilled' && r.value) {
+                  updates.set(r.value.tripId, r.value.days);
+                }
+              });
+              if (updates.size > 0) {
+                setTripsList((prev) =>
+                  prev.map((item) =>
+                    updates.has(item.id) ? { ...item, itineraryDays: updates.get(item.id) } : item
+                  )
+                );
+              }
+            }
+          })();
+        }
+
+        // Hydrate real Open-Meteo weather per trip destination (hidden if offline fallback)
+        Promise.allSettled(
+          mapped.map(async (t) => {
+            const w = await fetchLiveWeatherAdvice({
+              locationText: t.destination,
+              dateStr: t.rawStartDate,
+            });
+            if (w && w.source !== 'offline-fallback') {
+              const tempVal = typeof w.tempCurrent === 'number' ? w.tempCurrent : w.tempMax;
+              return { tripId: t.id, temp: tempVal, weatherCode: w.weatherCode };
+            }
+            return null;
+          })
+        ).then((results) => {
+          if (tripsFetchGenRef.current !== fetchGen) return;
+          const nextMap: Record<string, { temp: number; weatherCode: number }> = {};
+          results.forEach((r) => {
+            if (r.status === 'fulfilled' && r.value) {
+              nextMap[r.value.tripId] = {
+                temp: r.value.temp,
+                weatherCode: r.value.weatherCode,
+              };
+            }
+          });
+          if (Object.keys(nextMap).length > 0) {
+            setTripWeatherMap((prev) => ({ ...prev, ...nextMap }));
+          }
+        });
       }
     } catch (err) {
       console.warn('Could not load trips from backend:', err);
@@ -1166,9 +1296,9 @@ export default function TripsPage() {
   };
 
   useEffect(() => {
-    fetchTripsFromBackend();
+    void fetchTripsFromBackend(false);
 
-    const onTripsChange = () => fetchTripsFromBackend();
+    const onTripsChange = () => void fetchTripsFromBackend(true);
     window.addEventListener('vista-trips-change', onTripsChange);
     window.addEventListener('focus', onTripsChange);
 
@@ -1176,7 +1306,7 @@ export default function TripsPage() {
       window.removeEventListener('vista-trips-change', onTripsChange);
       window.removeEventListener('focus', onTripsChange);
     };
-  }, [currentUser?.id]);
+  }, []);
 
   // Load incoming invitations for currently logged in user from Spring Boot API
   useEffect(() => {
@@ -1240,24 +1370,39 @@ export default function TripsPage() {
   }).length;
   const completedCount = tripsList.filter((t) => resolveTripStatus(t.startDate, t.endDate, t.status, currentDate) === 'COMPLETED').length;
 
-  const filteredTrips = tripsList.filter((trip) => {
-    const effectiveStatus = resolveTripStatus(trip.startDate, trip.endDate, trip.status, currentDate);
-    if (activeTab === 'mine' && !isUserTrip(trip)) return false;
-    if (activeTab === 'planning' && effectiveStatus !== 'PLANNING') return false;
-    if (activeTab === 'active' && effectiveStatus !== 'ACTIVE' && effectiveStatus !== 'ONGOING') return false;
-    if (activeTab === 'completed' && effectiveStatus !== 'COMPLETED') return false;
+  const filteredTrips = tripsList
+    .filter((trip) => {
+      const effectiveStatus = resolveTripStatus(trip.startDate, trip.endDate, trip.status, currentDate);
+      if (activeTab === 'mine' && !isUserTrip(trip)) return false;
+      if (activeTab === 'planning' && effectiveStatus !== 'PLANNING') return false;
+      if (activeTab === 'active' && effectiveStatus !== 'ACTIVE' && effectiveStatus !== 'ONGOING') return false;
+      if (activeTab === 'completed' && effectiveStatus !== 'COMPLETED') return false;
 
-    if (!matchesDateFilter(trip, dateFilter, currentDate)) return false;
+      if (roleFilter === 'OWNER' && !isTripOwnerUser(trip)) return false;
+      if (roleFilter === 'MEMBER' && isTripOwnerUser(trip)) return false;
 
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      return (
-        trip.title.toLowerCase().includes(q) ||
-        trip.destination.toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
+      if (!matchesDateFilter(trip, dateFilter, currentDate)) return false;
+
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        return (
+          trip.title.toLowerCase().includes(q) ||
+          trip.destination.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (sortOrder === 'DATE_ASC') {
+        const da = parseTripLocalDate(a.rawStartDate || a.startDate)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+        const db = parseTripLocalDate(b.rawStartDate || b.startDate)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+        return da - db;
+      }
+      if (sortOrder === 'BUDGET_DESC') {
+        return (b.budgetTotal || 0) - (a.budgetTotal || 0);
+      }
+      return 0;
+    });
 
   const handleCreateTrip = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1505,12 +1650,68 @@ export default function TripsPage() {
     );
   }
 
+  const renderWeatherIcon = (code: number) => {
+    if (code === 0 || code === 1) return <Sun size={13} color="#D97706" aria-hidden="true" />;
+    if (code === 2 || code === 3) return <CloudSun size={13} color="#0284C7" aria-hidden="true" />;
+    if (code === 45 || code === 48) return <CloudFog size={13} color="#64748B" aria-hidden="true" />;
+    if ((code >= 51 && code <= 67) || code >= 80) return <CloudRain size={13} color="#2563EB" aria-hidden="true" />;
+    return <Cloud size={13} color="#64748B" aria-hidden="true" />;
+  };
+
   return (
     <div className={styles.tripsPage}>
+      {/* ─── 0. ATMOSPHERIC 4-LAYER TRAVEL BACKDROP ──────────────────────── */}
+      <div className={styles.atmosphericBackdrop} aria-hidden="true">
+        <div className={styles.backdropHeroLayer} />
+        <div className={styles.backdropGradientBlend} />
+        <div className={styles.backdropContourLayer}>
+          <svg width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <pattern
+                id="vista-topo-contour"
+                width="520"
+                height="520"
+                patternUnits="userSpaceOnUse"
+              >
+                <g fill="none" stroke="#FFFFFF" strokeWidth="1.1">
+                  <path d="M-40 120 C 40 60, 140 180, 240 110 C 330 48, 440 160, 560 95" />
+                  <path d="M-40 175 C 55 110, 155 235, 255 160 C 345 95, 455 215, 560 150" />
+                  <path d="M-40 235 C 70 175, 175 290, 275 215 C 365 150, 470 270, 560 205" />
+                  <path d="M-40 310 C 90 255, 195 360, 300 285 C 385 225, 480 335, 560 275" />
+                  <path d="M-40 390 C 105 335, 215 435, 325 360 C 410 300, 495 405, 560 350" />
+                  <path d="M-40 465 C 120 415, 235 505, 355 430 C 430 385, 510 470, 560 425" />
+                  <ellipse cx="145" cy="340" rx="68" ry="42" />
+                  <ellipse cx="145" cy="340" rx="102" ry="64" />
+                  <ellipse cx="415" cy="140" rx="58" ry="34" />
+                  <ellipse cx="415" cy="140" rx="92" ry="56" />
+                </g>
+              </pattern>
+            </defs>
+            <rect width="100%" height="100%" fill="url(#vista-topo-contour)" />
+          </svg>
+        </div>
+        <div className={styles.backdropContrastScrim} />
+      </div>
+
       <div className={styles.container}>
-        {/* ─── 1. TOP HEADER & ACTION ROW ───────────────────────────────── */}
+        {/* ─── 1. TOP BREADCRUMB, HERO HEADER & ACTIONS ────────────────── */}
+        <nav className={styles.breadcrumbNav} aria-label="Điều hướng đường dẫn">
+          <Link href="/" className={styles.breadcrumbLink}>
+            Trang chủ
+          </Link>
+          <span className={styles.breadcrumbSep} aria-hidden="true">
+            /
+          </span>
+          <span className={styles.breadcrumbCurrent}>Chuyến đi của bạn</span>
+        </nav>
+
         <header className={styles.pageHeaderRow}>
-          <h1 className={styles.pageTitle}>Chuyến đi của bạn</h1>
+          <div className={styles.pageHeaderTitleBlock}>
+            <h1 className={styles.pageTitle}>Chuyến đi của bạn</h1>
+            <p className={styles.pageSubtitle}>
+              Quản lý, theo dõi và đồng hành cùng các hành trình khám phá của bạn
+            </p>
+          </div>
           <div className={styles.pageHeaderActions}>
             <button
               type="button"
@@ -1518,8 +1719,8 @@ export default function TripsPage() {
               onClick={() => setShowCreateModal(true)}
               id="btn-create-trip-modal"
             >
-              <Plus size={16} strokeWidth={2.5} />
-              <span>Tạo chuyến đi</span>
+              <Plus size={16} strokeWidth={2.5} aria-hidden="true" />
+              <span>Tạo chuyến đi mới</span>
             </button>
             <button
               type="button"
@@ -1527,7 +1728,7 @@ export default function TripsPage() {
               onClick={() => setShowJoinModal(true)}
               id="btn-join-trip-modal"
             >
-              <Ticket size={15} />
+              <KeyRound size={15} aria-hidden="true" />
               <span>Tham gia bằng mã</span>
             </button>
           </div>
@@ -1535,55 +1736,40 @@ export default function TripsPage() {
 
         {/* ─── 2.5 HỘP THƯ LỜI MỜI THAM GIA CHUYẾN ĐI (W3-TV3-01) ─── */}
         {incomingInvitations.length > 0 && (
-          <div style={{
-            background: 'linear-gradient(135deg, #EFF6FF 0%, #EEF2FF 100%)',
-            border: '1.5px solid #BFDBFE',
-            borderRadius: '20px',
-            padding: '20px 24px',
-            marginBottom: '28px',
-            boxShadow: '0 8px 24px rgba(30, 64, 175, 0.08)',
-          }}>
+          <div className={styles.invitesBannerCard}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '14px' }}>
-              <div style={{ width: '36px', height: '36px', borderRadius: '50%', background: '#0284C7', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '18px' }}>
-                ✉️
+              <div style={{ width: '36px', height: '36px', borderRadius: '10px', background: '#2563EB', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Bell size={18} aria-hidden="true" />
               </div>
               <div>
-                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#1E3A8A' }}>
-                  Hộp thư Lời mời: Bạn có {incomingInvitations.length} lời mời tham gia chuyến đi mới!
+                <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 750, color: '#0F172A' }}>
+                  Hộp thư Lời mời: Bạn có {incomingInvitations.length} lời mời tham gia chuyến đi mới
                 </h3>
                 <p style={{ margin: 0, fontSize: '12.5px', color: '#475569' }}>
-                  Bạn bè đã mời bạn cùng đồng hành. Chọn Chấp nhận để tự động tham gia và đồng bộ lịch trình vào danh sách của bạn.
+                  Chọn Chấp nhận để đồng bộ lịch trình vào danh sách chuyến đi của bạn.
                 </p>
               </div>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               {incomingInvitations.map((inv) => (
                 <div
-                  key={inv.token}
-                  style={{
-                    background: '#FFFFFF',
-                    border: '1px solid #CBD5E1',
-                    borderRadius: '14px',
-                    padding: '14px 18px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    gap: '12px',
-                  }}
+                  key={inv.token || inv.id}
+                  className={styles.invitesItemRow}
                 >
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                      <span style={{ fontSize: '11px', fontWeight: 800, background: '#E0F2FE', color: '#0284C7', padding: '2px 8px', borderRadius: '6px' }}>
-                        {inv.token}
-                      </span>
+                      {inv.token && (
+                        <span style={{ fontSize: '11px', fontWeight: 750, background: '#DBEAFE', color: '#1D4ED8', padding: '2px 8px', borderRadius: '6px' }}>
+                          {inv.token}
+                        </span>
+                      )}
                       <strong style={{ fontSize: '14.5px', color: '#0F172A' }}>
                         {inv.tripTitle || 'Chuyến đi Vista'}
                       </strong>
                     </div>
-                    <div style={{ fontSize: '13px', color: '#64748B' }}>
-                      Người mời: <strong style={{ color: '#0284C7' }}>{inv.inviterName || 'Trưởng nhóm'}</strong> {inv.inviterEmail ? `(${inv.inviterEmail})` : ''} • Hạn: {inv.expiresAt || '7 ngày'}
+                    <div style={{ fontSize: '13px', color: '#475569' }}>
+                      Người mời: <strong style={{ color: '#2563EB' }}>{inv.inviterName || 'Trưởng nhóm'}</strong> {inv.inviterEmail ? `(${inv.inviterEmail})` : ''} • Hạn: {inv.expiresAt || '7 ngày'}
                     </div>
                   </div>
 
@@ -1592,7 +1778,7 @@ export default function TripsPage() {
                       type="button"
                       onClick={() => handleAcceptIncomingInvite(inv)}
                       style={{
-                        padding: '9px 18px',
+                        padding: '8px 16px',
                         background: '#16A34A',
                         color: '#FFFFFF',
                         border: 'none',
@@ -1606,7 +1792,7 @@ export default function TripsPage() {
                         boxShadow: '0 2px 8px rgba(22, 163, 74, 0.25)',
                       }}
                     >
-                      <CheckCircle2 size={16} />
+                      <CheckCircle2 size={15} aria-hidden="true" />
                       <span>Chấp nhận</span>
                     </button>
 
@@ -1614,13 +1800,13 @@ export default function TripsPage() {
                       type="button"
                       onClick={() => handleDeclineIncomingInvite(inv)}
                       style={{
-                        padding: '9px 14px',
+                        padding: '8px 14px',
                         background: '#FFFFFF',
-                        color: '#64748B',
+                        color: '#475569',
                         border: '1px solid #CBD5E1',
                         borderRadius: '10px',
                         fontSize: '13px',
-                        fontWeight: 700,
+                        fontWeight: 650,
                         cursor: 'pointer',
                       }}
                     >
@@ -1628,14 +1814,14 @@ export default function TripsPage() {
                     </button>
 
                     <Link
-                      href={`/invitations/${inv.token}`}
+                      href={inv.token ? `/invitations/${inv.token}` : `/invitations/invite-${inv.id}`}
                       style={{
-                        padding: '9px 14px',
+                        padding: '8px 14px',
                         background: '#F1F5F9',
-                        color: '#334155',
+                        color: '#1E293B',
                         borderRadius: '10px',
                         fontSize: '13px',
-                        fontWeight: 700,
+                        fontWeight: 650,
                         textDecoration: 'none',
                       }}
                     >
@@ -1648,11 +1834,13 @@ export default function TripsPage() {
           </div>
         )}
 
-        {/* ─── 2. STATUS TABS & SEARCH CONTROLS ───────────────────────── */}
+        {/* ─── 2. GLASSMORPHIC STATUS TABS & FILTER CONTROLS ──────────── */}
         <div className={styles.tabsRowWrapper}>
-          <div className={styles.filterTabs}>
+          <div className={styles.filterTabs} role="tablist" aria-label="Lọc theo trạng thái chuyến đi">
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === 'all'}
               className={`${styles.filterTabBtn} ${activeTab === 'all' ? styles.filterTabBtnActive : ''}`}
               onClick={() => setActiveTab('all')}
             >
@@ -1660,6 +1848,8 @@ export default function TripsPage() {
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === 'mine'}
               className={`${styles.filterTabBtn} ${activeTab === 'mine' ? styles.filterTabBtnActive : ''}`}
               onClick={() => setActiveTab('mine')}
             >
@@ -1667,6 +1857,8 @@ export default function TripsPage() {
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === 'planning'}
               className={`${styles.filterTabBtn} ${activeTab === 'planning' ? styles.filterTabBtnActive : ''}`}
               onClick={() => setActiveTab('planning')}
             >
@@ -1674,6 +1866,8 @@ export default function TripsPage() {
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === 'active'}
               className={`${styles.filterTabBtn} ${activeTab === 'active' ? styles.filterTabBtnActive : ''}`}
               onClick={() => setActiveTab('active')}
             >
@@ -1681,6 +1875,8 @@ export default function TripsPage() {
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === 'completed'}
               className={`${styles.filterTabBtn} ${activeTab === 'completed' ? styles.filterTabBtnActive : ''}`}
               onClick={() => setActiveTab('completed')}
             >
@@ -1690,107 +1886,198 @@ export default function TripsPage() {
         </div>
 
         <div className={styles.controlsRow}>
-          <div className={styles.searchBoxWrapper}>
-            <Search size={15} className={styles.searchIcon} />
-            <input
-              type="text"
-              className={styles.searchInput}
-              placeholder="Tìm theo tên chuyến đi hoặc điểm đến"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-          </div>
-
-          <div style={{ position: 'relative' }} ref={dateDropdownRef}>
-            <button
-              type="button"
-              className={`${styles.dateFilterBtn} ${dateFilter !== 'all' ? styles.dateFilterBtnActive : ''}`}
-              onClick={() => setDateDropdownOpen((prev) => !prev)}
-              id="btn-date-filter-toggle"
-              title="Lọc chuyến đi theo thời gian"
-            >
-              <Calendar size={15} color={dateFilter !== 'all' ? '#0070BA' : '#64748B'} />
-              <span>
-                {dateFilter === 'all'
-                  ? 'Thời gian'
-                  : DATE_FILTER_OPTIONS.find((o) => o.key === dateFilter)?.label.replace(' / 2026', '')}
-              </span>
-              <ChevronDown
-                size={14}
-                style={{
-                  transition: 'transform 0.2s ease',
-                  transform: dateDropdownOpen ? 'rotate(180deg)' : 'none',
-                }}
+          <div className={styles.controlsLeftGroup}>
+            <div className={styles.searchBoxWrapper}>
+              <Search size={15} className={styles.searchIcon} aria-hidden="true" />
+              <input
+                type="text"
+                className={styles.searchInput}
+                placeholder="Tìm theo tên chuyến đi hoặc điểm đến..."
+                aria-label="Tìm theo tên chuyến đi hoặc điểm đến"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
               />
-            </button>
+            </div>
 
-            {dateDropdownOpen && (
-              <div className={styles.dateDropdownMenu}>
-                <div className={styles.dateDropdownHeader}>
-                  <span>Lọc theo thời gian</span>
-                  {dateFilter !== 'all' && (
-                    <button
-                      type="button"
-                      className={styles.dateDropdownClear}
-                      onClick={() => {
-                        setDateFilter('all');
-                        setDateDropdownOpen(false);
-                      }}
-                    >
-                      Đặt lại
-                    </button>
-                  )}
-                </div>
-                <div className={styles.dateDropdownList}>
-                  {DATE_FILTER_OPTIONS.map((opt) => {
-                    const isSelected = dateFilter === opt.key;
-                    return (
+            <div style={{ position: 'relative' }} ref={dateDropdownRef}>
+              <button
+                type="button"
+                className={`${styles.dateFilterBtn} ${dateFilter !== 'all' ? styles.dateFilterBtnActive : ''}`}
+                onClick={() => setDateDropdownOpen((prev) => !prev)}
+                id="btn-date-filter-toggle"
+                title="Lọc chuyến đi theo thời gian"
+                aria-expanded={dateDropdownOpen}
+              >
+                <Calendar size={15} color={dateFilter !== 'all' ? '#2563EB' : '#475569'} aria-hidden="true" />
+                <span>
+                  {dateFilter === 'all'
+                    ? 'Thời gian'
+                    : DATE_FILTER_OPTIONS.find((o) => o.key === dateFilter)?.label.replace(' / 2026', '')}
+                </span>
+                <ChevronDown
+                  size={14}
+                  aria-hidden="true"
+                  style={{
+                    transition: 'transform 0.2s ease',
+                    transform: dateDropdownOpen ? 'rotate(180deg)' : 'none',
+                  }}
+                />
+              </button>
+
+              {dateDropdownOpen && (
+                <div className={styles.dateDropdownMenu}>
+                  <div className={styles.dateDropdownHeader}>
+                    <span>Lọc theo thời gian</span>
+                    {dateFilter !== 'all' && (
                       <button
-                        key={opt.key}
                         type="button"
-                        className={`${styles.dateDropdownItem} ${isSelected ? styles.dateDropdownItemActive : ''}`}
+                        className={styles.dateDropdownClear}
                         onClick={() => {
-                          setDateFilter(opt.key);
+                          setDateFilter('all');
                           setDateDropdownOpen(false);
                         }}
                       >
-                        <div style={{ display: 'flex', flexDirection: 'column', textAlign: 'left' }}>
-                          <span className={styles.dateOptionLabel}>{opt.label}</span>
-                          {opt.desc && <span className={styles.dateOptionDesc}>{opt.desc}</span>}
-                        </div>
-                        {isSelected && <Check size={14} color="#0070BA" />}
+                        Đặt lại
                       </button>
-                    );
-                  })}
+                    )}
+                  </div>
+                  <div className={styles.dateDropdownList}>
+                    {DATE_FILTER_OPTIONS.map((opt) => {
+                      const isSelected = dateFilter === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          className={`${styles.dateDropdownItem} ${isSelected ? styles.dateDropdownItemActive : ''}`}
+                          onClick={() => {
+                            setDateFilter(opt.key);
+                            setDateDropdownOpen(false);
+                          }}
+                        >
+                          <div style={{ display: 'flex', flexDirection: 'column', textAlign: 'left' }}>
+                            <span className={styles.dateOptionLabel}>{opt.label}</span>
+                            {opt.desc && <span className={styles.dateOptionDesc}>{opt.desc}</span>}
+                          </div>
+                          {isSelected && <Check size={14} color="#2563EB" />}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
+
+            {/* Lọc nâng cao (Vai trò & Sắp xếp) */}
+            <div style={{ position: 'relative' }} ref={advancedFilterRef}>
+              <button
+                type="button"
+                className={`${styles.dateFilterBtn} ${roleFilter !== 'ALL' || sortOrder !== 'DEFAULT' ? styles.dateFilterBtnActive : ''}`}
+                onClick={() => setAdvancedFilterOpen((prev) => !prev)}
+                id="btn-advanced-filter-toggle"
+                title="Bộ lọc nâng cao theo vai trò và sắp xếp"
+                aria-label="Bộ lọc nâng cao"
+                aria-expanded={advancedFilterOpen}
+              >
+                <SlidersHorizontal size={15} color={roleFilter !== 'ALL' || sortOrder !== 'DEFAULT' ? '#2563EB' : '#475569'} aria-hidden="true" />
+                <ChevronDown
+                  size={14}
+                  aria-hidden="true"
+                  style={{
+                    transition: 'transform 0.2s ease',
+                    transform: advancedFilterOpen ? 'rotate(180deg)' : 'none',
+                  }}
+                />
+              </button>
+
+              {advancedFilterOpen && (
+                <div className={styles.advancedFilterMenu}>
+                  <div className={styles.dateDropdownHeader}>
+                    <span>Lọc &amp; Sắp xếp</span>
+                    {(roleFilter !== 'ALL' || sortOrder !== 'DEFAULT') && (
+                      <button
+                        type="button"
+                        className={styles.dateDropdownClear}
+                        onClick={() => {
+                          setRoleFilter('ALL');
+                          setSortOrder('DEFAULT');
+                          setAdvancedFilterOpen(false);
+                        }}
+                      >
+                        Đặt lại
+                      </button>
+                    )}
+                  </div>
+
+                  <div className={styles.advancedFilterGroupLabel}>Vai trò của bạn</div>
+                  {[
+                    { key: 'ALL' as const, label: 'Tất cả vai trò' },
+                    { key: 'OWNER' as const, label: 'Tôi là Trưởng nhóm' },
+                    { key: 'MEMBER' as const, label: 'Tôi là Thành viên' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      className={`${styles.dateDropdownItem} ${roleFilter === opt.key ? styles.dateDropdownItemActive : ''}`}
+                      onClick={() => setRoleFilter(opt.key)}
+                    >
+                      <span className={styles.dateOptionLabel}>{opt.label}</span>
+                      {roleFilter === opt.key && <Check size={14} color="#2563EB" />}
+                    </button>
+                  ))}
+
+                  <div className={styles.advancedFilterGroupLabel} style={{ marginTop: 8 }}>Sắp xếp theo</div>
+                  {[
+                    { key: 'DEFAULT' as const, label: 'Mặc định (Mới cập nhật)' },
+                    { key: 'DATE_ASC' as const, label: 'Khởi hành sớm nhất' },
+                    { key: 'BUDGET_DESC' as const, label: 'Ngân sách cao nhất' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      className={`${styles.dateDropdownItem} ${sortOrder === opt.key ? styles.dateDropdownItemActive : ''}`}
+                      onClick={() => setSortOrder(opt.key)}
+                    >
+                      <span className={styles.dateOptionLabel}>{opt.label}</span>
+                      {sortOrder === opt.key && <Check size={14} color="#2563EB" />}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
-          <div className={styles.viewToggleGroup}>
-            <button
-              type="button"
-              className={`${styles.viewToggleBtn} ${viewMode === 'grid' ? styles.viewToggleBtnActive : ''}`}
-              onClick={() => setViewMode('grid')}
-              title="Xem dạng lưới"
-              aria-label="Xem dạng lưới"
-            >
-              <LayoutGrid size={15} />
-            </button>
+          <div className={styles.viewToggleGroup} role="group" aria-label="Chế độ hiển thị">
             <button
               type="button"
               className={`${styles.viewToggleBtn} ${viewMode === 'list' ? styles.viewToggleBtnActive : ''}`}
-              onClick={() => setViewMode('list')}
+              onClick={() => {
+                setActiveMenuTripId(null);
+                setViewMode('list');
+              }}
               title="Xem dạng danh sách"
               aria-label="Xem dạng danh sách"
+              aria-pressed={viewMode === 'list'}
             >
-              <List size={15} />
+              <List size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={`${styles.viewToggleBtn} ${viewMode === 'grid' ? styles.viewToggleBtnActive : ''}`}
+              onClick={() => {
+                setActiveMenuTripId(null);
+                setViewMode('grid');
+              }}
+              title="Xem dạng lưới"
+              aria-label="Xem dạng lưới"
+              aria-pressed={viewMode === 'grid'}
+            >
+              <LayoutGrid size={15} aria-hidden="true" />
             </button>
           </div>
         </div>
 
         {/* ─── 4. TRIP CARDS GRID OR LIST VIEW ────────────────────────── */}
-        {isSyncingTrips ? (
+        {isSyncingTrips && tripsList.length === 0 ? (
           <SkeletonCardGrid count={3} />
         ) : (
         <div className={viewMode === 'list' ? styles.tripsListView : styles.tripsGrid}>
@@ -1798,8 +2085,20 @@ export default function TripsPage() {
             const tripStatus = resolveTripStatus(trip.startDate, trip.endDate, trip.status, currentDate);
             const timelineData = buildTripTimelineData(trip, currentDate);
             const hasImage = Boolean(trip.image) && !imageErrors[trip.id];
-            const visibleNodes = timelineData.nodes.slice(0, 4);
-            const remainingDaysCount = Math.max(0, timelineData.nodes.length - 4);
+            const visibleNodes = timelineData.nodes.slice(0, 3);
+            const weatherInfo = tripWeatherMap[trip.id];
+
+            const dayProgressPct = tripStatus === 'COMPLETED'
+              ? 100
+              : timelineData.isTodayInTrip && timelineData.currentDayIndex && timelineData.totalDays
+              ? Math.min(100, Math.max(5, Math.round((timelineData.currentDayIndex / timelineData.totalDays) * 100)))
+              : 0;
+
+            const memberAvatars = (trip.members || []).slice(0, 3);
+            const extraMembersCount = Math.max(0, (trip.members?.length || 0) - 3);
+            const memberTextLabel = extraMembersCount > 0
+              ? `+${extraMembersCount} thành viên`
+              : `${trip.members?.length || 1} thành viên`;
 
             const statusBadge = (
               <div className={styles.ticketStatusRow}>
@@ -1828,7 +2127,7 @@ export default function TripsPage() {
             );
 
             const cardMenu = (
-              <div className={styles.cardMenuWrapper}>
+              <div className={styles.cardMenuWrapper} data-card-menu="true">
                 <button
                   type="button"
                   className={styles.ticketMoreBtn}
@@ -1836,7 +2135,7 @@ export default function TripsPage() {
                   aria-label="Tùy chọn khác"
                   onClick={() => setActiveMenuTripId(activeMenuTripId === trip.id ? null : trip.id)}
                 >
-                  <MoreHorizontal size={16} />
+                  <MoreHorizontal size={17} />
                 </button>
                 {activeMenuTripId === trip.id && (
                   <div className={styles.cardDropdownMenu} onMouseLeave={() => setActiveMenuTripId(null)}>
@@ -1854,7 +2153,7 @@ export default function TripsPage() {
                       onClick={() => setActiveMenuTripId(null)}
                     >
                       <CreditCard size={14} />
-                      <span>Ví & Chi tiêu</span>
+                      <span>Ví &amp; Chi tiêu</span>
                     </Link>
                     <button
                       type="button"
@@ -1898,8 +2197,12 @@ export default function TripsPage() {
 
             if (viewMode === 'list') {
               return (
-                <article key={trip.id} className={styles.ticketCard} id={`trip-card-${trip.id}`}>
-                  {/* Left Zone: Cover Image or Light-Blue Placeholder */}
+                <article
+                  key={trip.id}
+                  className={`${styles.ticketCard} ${activeMenuTripId === trip.id ? styles.ticketCardMenuOpen : ''}`}
+                  id={`trip-card-${trip.id}`}
+                >
+                  {/* Column 1: Full-Bleed Trip Cover Image + Dark-Glass Duration Overlay */}
                   <div className={styles.ticketMediaZone}>
                     {hasImage ? (
                       <img
@@ -1910,14 +2213,51 @@ export default function TripsPage() {
                       />
                     ) : (
                       <div className={styles.ticketMediaPlaceholder}>
-                        <MapPin size={28} color="#0284C7" />
+                        <MapPin size={28} color="#2563EB" />
+                      </div>
+                    )}
+                    {trip.durationBadge && (
+                      <div className={styles.mediaDurationOverlay}>
+                        <Clock size={12} aria-hidden="true" />
+                        <span>{trip.durationBadge}</span>
                       </div>
                     )}
                   </div>
 
-                  {/* Middle Zone: Status, Title, Destination, Timeline */}
+                  {/* Column 2: Badges Row, Title, Member Avatars & Horizontal Timeline */}
                   <div className={styles.ticketBodyZone}>
-                    {statusBadge}
+                    <div className={styles.ticketHeaderBadgesRow}>
+                      <div className={styles.ticketBadgeCluster}>
+                        {statusBadge}
+                        <span className={styles.metaPillChip} title={trip.destination}>
+                          <MapPin size={12} color="#475569" aria-hidden="true" />
+                          <span>{trip.destination}</span>
+                        </span>
+                        {weatherInfo && (
+                          <span className={`${styles.metaPillChip} ${styles.metaPillWeather}`} title="Thời tiết thực tế tại điểm đến">
+                            {renderWeatherIcon(weatherInfo.weatherCode)}
+                            <span>{weatherInfo.temp}°C</span>
+                          </span>
+                        )}
+                      </div>
+
+                      {memberAvatars.length > 0 && (
+                        <div className={styles.memberGroupWrap} title={trip.members.map((m) => m.name).join(', ')}>
+                          <div className={styles.memberAvatarStack}>
+                            {memberAvatars.map((m, idx) => (
+                              <span
+                                key={`${trip.id}-av-${idx}`}
+                                className={styles.memberAvatarMini}
+                                style={{ backgroundColor: m.color || '#2563EB' }}
+                              >
+                                {m.avatar}
+                              </span>
+                            ))}
+                          </div>
+                          <span className={styles.memberLabelText}>{memberTextLabel}</span>
+                        </div>
+                      )}
+                    </div>
 
                     <h3 className={styles.ticketTitle} title={trip.title}>
                       <Link href={`/trips/${trip.id}`} className={styles.ticketTitleLink}>
@@ -1925,15 +2265,21 @@ export default function TripsPage() {
                       </Link>
                     </h3>
 
-                    <div className={styles.ticketLocation}>
-                      <MapPin size={14} />
-                      <span>{trip.destination}</span>
-                    </div>
-
                     {visibleNodes.length > 0 ? (
                       <div className={styles.timelineWrap}>
-                        <div className={styles.timelineTrack} />
-                        <div className={styles.timelineNodes}>
+                        {visibleNodes.length >= 2 && (
+                          <div
+                            className={`${styles.timelineLineSpan} ${
+                              visibleNodes.length === 2 ? styles.timelineLineSpanTwo : ''
+                            }`}
+                          />
+                        )}
+                        <div
+                          className={styles.timelineNodes}
+                          style={{
+                            gridTemplateColumns: `repeat(${visibleNodes.length}, minmax(0, 1fr))`,
+                          }}
+                        >
                           {visibleNodes.map((node) => (
                             <div key={node.dayNumber} className={styles.timelineNode}>
                               <div className={styles.timelineTodaySlot}>
@@ -1941,15 +2287,17 @@ export default function TripsPage() {
                                   <span className={styles.timelineTodayBadge}>Hôm nay</span>
                                 )}
                               </div>
-                              <div
-                                className={`${styles.timelineDot} ${
-                                  node.isToday
-                                    ? styles.timelineDotToday
-                                    : node.isPast
-                                    ? styles.timelineDotPast
-                                    : ''
-                                }`}
-                              />
+                              <div className={styles.timelineDotRow}>
+                                <div
+                                  className={`${styles.timelineDot} ${
+                                    node.isToday
+                                      ? styles.timelineDotToday
+                                      : node.isPast
+                                      ? styles.timelineDotPast
+                                      : ''
+                                  }`}
+                                />
+                              </div>
                               <span
                                 className={`${styles.timelineDate} ${
                                   node.isToday ? styles.timelineDateToday : ''
@@ -1962,41 +2310,35 @@ export default function TripsPage() {
                               </span>
                             </div>
                           ))}
-                          {remainingDaysCount > 0 && (
-                            <div className={styles.timelineMoreNode}>
-                              <div className={styles.timelineTodaySlot} />
-                              <span className={styles.timelineMoreBadge}>+{remainingDaysCount} ngày</span>
-                            </div>
-                          )}
                         </div>
                       </div>
                     ) : (
                       <div className={styles.ticketNoTimeline}>
-                        <Calendar size={13} color="#64748B" />
+                        <Calendar size={13} color="#475569" aria-hidden="true" />
                         <span>
                           {timelineData.dateRangeText
-                            ? `Thời gian: ${timelineData.dateRangeText}`
+                            ? `Thời gian dự kiến: ${timelineData.dateRangeText}`
                             : 'Chưa có lịch trình chi tiết theo ngày'}
                         </span>
                       </div>
                     )}
                   </div>
 
-                  {/* Right Zone: Actions & Progress */}
+                  {/* Column 3: Menu, Day Progress Bar & Open Trip CTA */}
                   <div className={styles.ticketActionZone}>
                     <div className={styles.ticketActionTop}>{cardMenu}</div>
 
                     <div className={styles.ticketMetaCenter}>
                       {timelineData.isTodayInTrip && timelineData.totalDays ? (
                         <div className={styles.ticketDayProgress}>
-                          <Calendar size={15} color="#475569" />
+                          <Calendar size={15} color="#334155" aria-hidden="true" />
                           <span>
                             Ngày {timelineData.currentDayIndex} / {timelineData.totalDays}
                           </span>
                         </div>
                       ) : timelineData.totalDays ? (
                         <div className={styles.ticketDayProgress}>
-                          <Calendar size={15} color="#475569" />
+                          <Calendar size={15} color="#334155" aria-hidden="true" />
                           <span>{timelineData.totalDays} ngày</span>
                         </div>
                       ) : null}
@@ -2004,6 +2346,16 @@ export default function TripsPage() {
                       {timelineData.dateRangeText && (
                         <div className={styles.ticketDateRange}>{timelineData.dateRangeText}</div>
                       )}
+
+                      <div className={styles.ticketProgressBarRow} title={`Tiến độ hành trình: ${dayProgressPct}%`}>
+                        <div className={styles.ticketProgressTrack}>
+                          <div
+                            className={styles.ticketProgressFill}
+                            style={{ width: `${dayProgressPct}%` }}
+                          />
+                        </div>
+                        <span className={styles.ticketProgressPct}>{dayProgressPct}%</span>
+                      </div>
                     </div>
 
                     <Link
@@ -2012,16 +2364,20 @@ export default function TripsPage() {
                       id={`btn-cta-${trip.id}`}
                     >
                       <span>Mở chuyến đi</span>
-                      <ArrowRight size={15} />
+                      <ArrowRight size={15} aria-hidden="true" />
                     </Link>
                   </div>
                 </article>
               );
             }
 
-            // Grid mode: compact vertical card
+            // Grid mode: Frosted Glass Compact Vertical Card
             return (
-              <article key={trip.id} className={styles.gridCard} id={`trip-card-${trip.id}`}>
+              <article
+                key={trip.id}
+                className={`${styles.gridCard} ${activeMenuTripId === trip.id ? styles.ticketCardMenuOpen : ''}`}
+                id={`trip-card-${trip.id}`}
+              >
                 <div className={styles.gridMediaZone}>
                   {hasImage ? (
                     <img
@@ -2032,7 +2388,13 @@ export default function TripsPage() {
                     />
                   ) : (
                     <div className={styles.ticketMediaPlaceholder}>
-                      <MapPin size={28} color="#0284C7" />
+                      <MapPin size={28} color="#2563EB" />
+                    </div>
+                  )}
+                  {trip.durationBadge && (
+                    <div className={styles.mediaDurationOverlay}>
+                      <Clock size={12} aria-hidden="true" />
+                      <span>{trip.durationBadge}</span>
                     </div>
                   )}
                 </div>
@@ -2043,25 +2405,48 @@ export default function TripsPage() {
                     {cardMenu}
                   </div>
 
+                  <div className={styles.ticketBadgeCluster} style={{ marginTop: 2 }}>
+                    <span className={styles.metaPillChip} title={trip.destination}>
+                      <MapPin size={12} color="#475569" aria-hidden="true" />
+                      <span>{trip.destination}</span>
+                    </span>
+                    {weatherInfo && (
+                      <span className={`${styles.metaPillChip} ${styles.metaPillWeather}`} title="Thời tiết thực tế tại điểm đến">
+                        {renderWeatherIcon(weatherInfo.weatherCode)}
+                        <span>{weatherInfo.temp}°C</span>
+                      </span>
+                    )}
+                  </div>
+
                   <h3 className={styles.gridCardTitle} title={trip.title}>
                     <Link href={`/trips/${trip.id}`} className={styles.ticketTitleLink}>
                       {trip.title}
                     </Link>
                   </h3>
 
-                  <div className={styles.ticketLocation}>
-                    <MapPin size={13} />
-                    <span>{trip.destination}</span>
-                  </div>
-
                   <div className={styles.gridCardMeta}>
                     <div className={styles.gridCardDateRow}>
-                      <Calendar size={13} color="#64748B" />
-                      <span>
-                        {timelineData.isTodayInTrip && timelineData.totalDays
-                          ? `Ngày ${timelineData.currentDayIndex}/${timelineData.totalDays} · ${timelineData.dateRangeText}`
-                          : timelineData.dateRangeText || (timelineData.totalDays ? `${timelineData.totalDays} ngày` : 'Chưa có ngày')}
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Calendar size={13} color="#475569" aria-hidden="true" />
+                        <span>
+                          {timelineData.isTodayInTrip && timelineData.totalDays
+                            ? `Ngày ${timelineData.currentDayIndex}/${timelineData.totalDays}`
+                            : timelineData.dateRangeText || (timelineData.totalDays ? `${timelineData.totalDays} ngày` : 'Chưa có ngày')}
+                        </span>
                       </span>
+                      {memberAvatars.length > 0 && (
+                        <span className={styles.memberLabelText}>{memberTextLabel}</span>
+                      )}
+                    </div>
+
+                    <div className={styles.ticketProgressBarRow}>
+                      <div className={styles.ticketProgressTrack}>
+                        <div
+                          className={styles.ticketProgressFill}
+                          style={{ width: `${dayProgressPct}%` }}
+                        />
+                      </div>
+                      <span className={styles.ticketProgressPct}>{dayProgressPct}%</span>
                     </div>
                   </div>
 
@@ -2071,20 +2456,20 @@ export default function TripsPage() {
                     id={`btn-cta-${trip.id}`}
                   >
                     <span>Mở chuyến đi</span>
-                    <ArrowRight size={15} />
+                    <ArrowRight size={15} aria-hidden="true" />
                   </Link>
                 </div>
               </article>
             );
           })}
           {filteredTrips.length === 0 && (
-            <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '4rem 1.5rem', background: '#ffffff', borderRadius: 16, border: '1px solid #e2e8f0' }}>
-              <Compass size={44} color="#0284c7" style={{ margin: '0 auto 1rem' }} />
-              <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: '#0f172a', marginBottom: '0.5rem' }}>
+            <div className={styles.emptyStateGlassCard}>
+              <Compass size={44} color="#2563EB" style={{ margin: '0 auto 12px' }} />
+              <h3 style={{ fontSize: '1.15rem', fontWeight: 750, color: '#0F172A', marginBottom: '0.5rem' }}>
                 Chưa có chuyến đi nào
               </h3>
-              <p style={{ color: '#64748b', fontSize: '0.92rem', maxWidth: 420, margin: '0 auto 1.5rem' }}>
-                Bạn chưa có chuyến đi phù hợp. Tạo chuyến đi mới hoặc nhập mã lời mời để bắt đầu.
+              <p style={{ color: '#475569', fontSize: '0.92rem', maxWidth: 420, margin: '0 auto 1.5rem' }}>
+                Bạn chưa có chuyến đi phù hợp với bộ lọc hiện tại. Tạo chuyến đi mới hoặc nhập mã lời mời để bắt đầu.
               </p>
               <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center', flexWrap: 'wrap' }}>
                 <button
@@ -2093,14 +2478,14 @@ export default function TripsPage() {
                   onClick={() => setShowCreateModal(true)}
                 >
                   <Plus size={16} />
-                  <span>Tạo chuyến đi</span>
+                  <span>Tạo chuyến đi mới</span>
                 </button>
                 <button
                   type="button"
                   className={styles.btnJoinCode}
                   onClick={() => setShowJoinModal(true)}
                 >
-                  <Ticket size={15} />
+                  <KeyRound size={15} />
                   <span>Tham gia bằng mã</span>
                 </button>
               </div>
