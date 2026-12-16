@@ -131,6 +131,31 @@ public class ProposalService {
     return ProposalResponse.from(saved);
   }
 
+  public ProposalResponse openVoting(UUID proposalId, UUID userId) {
+    Proposal proposal = findOrThrow(proposalId);
+    tripAccessService.requireOwner(proposal.getTripId(), userId);
+
+    if (proposal.getStatus() != ProposalStatus.CLOSED) {
+      throw new ConflictException(
+          "Ch\u1ec9 c\u00f3 th\u1ec3 m\u1edf l\u1ea1i bi\u1ec3u quy\u1ebft \u0111ang CLOSED (hi\u1ec7n t\u1ea1i: "
+              + proposal.getStatus()
+              + ")");
+    }
+    proposal.setStatus(ProposalStatus.OPEN);
+    Proposal saved = proposalRepository.save(proposal);
+
+    notificationService.notifyTripMembers(
+        proposal.getTripId(),
+        "Bi\u1ec3u quy\u1ebft \u0111\u00e3 m\u1edf l\u1ea1i",
+        "Bi\u1ec3u quy\u1ebft cho \u0111\u1ec1 xu\u1ea5t \""
+            + proposal.getTitle()
+            + "\" \u0111\u00e3 \u0111\u01b0\u1ee3c m\u1edf l\u1ea1i.",
+        "VOTE_REOPENED",
+        userId);
+
+    return ProposalResponse.from(saved);
+  }
+
   public VoteResponse castVote(UUID proposalId, UUID userId, CastVoteRequest request) {
     Proposal proposal = findOrThrow(proposalId);
     tripAccessService.requireMember(proposal.getTripId(), userId);

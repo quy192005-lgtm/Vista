@@ -81,6 +81,13 @@ public class ProposalController {
     return ResponseEntity.ok(proposalService.closeVoting(proposalId, userId));
   }
 
+  @PutMapping("/proposals/{proposalId}/open-voting")
+  @Operation(summary = "Mở lại biểu quyết đã đóng — chỉ Owner của trip")
+  public ResponseEntity<ProposalResponse> openVoting(@PathVariable UUID proposalId) {
+    UUID userId = currentUserProvider.getCurrentUserId();
+    return ResponseEntity.ok(proposalService.openVoting(proposalId, userId));
+  }
+
   // ── Votes ──────────────────────────────────────────────────────────────────
 
   @PostMapping("/proposals/{proposalId}/votes")
