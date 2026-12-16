@@ -2,16 +2,22 @@
 
 export interface ActivityItem {
   id: string;
+  destinationId?: string;
   timeSlot?: string;
   timeRange?: string;
   title: string;
   description?: string;
   location?: string;
   costVnd?: number;
+  costStatus?: string;
   costLabel?: string;
   category?: string;
   image?: string;
+  photoUrl?: string;
   tips?: string;
+  sortOrder?: number;
+  latitude?: number;
+  longitude?: number;
 }
 
 export interface DayPlanItem {
@@ -670,7 +676,7 @@ export function getDestinationHeroImage(destination = ''): string {
     return 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=80';
   }
   if (destLower.includes('hà nội') || destLower.includes('ha noi')) {
-    return 'https://images.unsplash.com/photo-1509042239860-f550ce710b93?auto=format&fit=crop&w=1200&q=80';
+    return 'https://upload.wikimedia.org/wikipedia/commons/4/41/Den_Ngoc_Son%2C_Ho_Hoan_Kiem%2C_Old_Quarter%2C_Hanoi%2C_Vietnam_%285245679383%29.jpg';
   }
   return 'https://images.unsplash.com/photo-1528127269322-539801943592?auto=format&fit=crop&w=1200&q=80';
 }

@@ -546,7 +546,7 @@ public class InvitationService {
               // Nếu đã ACTIVE thì không làm gì
             },
             () -> {
-              TripMemberEntity member = new TripMemberEntity(trip, userId, TripMemberRole.VIEWER);
+              TripMemberEntity member = new TripMemberEntity(trip, userId, TripMemberRole.MEMBER);
               tripMemberRepository.save(member);
             });
   }

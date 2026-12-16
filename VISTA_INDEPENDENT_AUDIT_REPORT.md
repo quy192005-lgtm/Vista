@@ -1,0 +1,49 @@
+# VISTA AI — INDEPENDENT TECHNICAL AUDIT REPORT
+
+**Ngày kiểm toán:** 2026-12-16  
+**Môi trường kiểm toán:** Windows Sandbox (`DISABLE_BACKEND_SYNC=1` cho unit/offline tests).  
+**Trạng thái dịch vụ live tại thời điểm kiểm toán:**
+- Port `8080` (Java Backend): **Không lắng nghe (`False`)**
+- Port `8000` (Python AI Service): **Không lắng nghe (`False`)**
+- Port `3000` (Next.js Web): **Không lắng nghe (`False`)**
+- `LLM keys`: Đã cấu hình 4 key trong `config.py`, `ENABLE_LLM_INTENT=True`, nhưng **không có kết nối mạng ngoài trong sandbox** nên **chưa kiểm chứng được LLM thật**.
+
+---
+
+## 1. BẢNG TỔNG HỢP KIỂM TOÁN ĐỘC LẬP (5 GIAI ĐOẠN & 4 LỖI SẢN PHẨM)
+
+| Feature | Code evidence | Execution evidence | Test result | Root cause (nếu lỗi/thiếu) | Severity | Recommendation | Trạng thái cuối |
+|---|---|---|---|---|---|---|---|
+| **GĐ 1A: Deterministic Intent & Schema (`StructuredIntent`)** | `ai-service/intent/intent_parser.py` (`parse_intent`, `_parse_deterministic`), `ai-service/intent/schema.py` | 30 câu tiếng Việt phức tạp + 8 câu stage 7 PASS (`test_intelligence_roadmap.py`, `test_plausibility_regressions.py`). **Probe phát hiện lỗi:** `"Đà Nẵng 2 ngày, hôm qua tôi bị đau khớp tay nhẹ"` trả `has_elderly: True`. | **PASS (30/30 schema)** / **FAIL (1 false-positive probe)** | Regex tại `intent_parser.py:258` bắt `đau khớp` toàn cục không xét ngữ cảnh người đi cùng hoặc đi lại (`leo bậc`, `chân`, `mẹ`, `bố`, `ông`, `bà`). | **High** | Siết ngữ cảnh cho triệu chứng sức khỏe: chỉ bật `has_elderly` khi đi kèm từ khóa đoàn/vận động (`mẹ/bố/ông/bà/đi bộ/leo bậc/chân`). | **PARTIALLY VERIFIED** |
+| **GĐ 1B: Hybrid LLM Intent thật (non-mock)** | `ai-service/intent/intent_parser.py` (`_parse_with_llm`), `config.py` (`get_ordered_llm_keys`, `ENABLE_LLM_INTENT=True`) | Unit test dùng `@patch("services.gemini_client.call_gemini_json")` PASS (`HYBRID_LLM`). **Chưa gọi LLM thật** do sandbox chặn mạng ngoài. | **NOT TESTED (Live LLM)** | Môi trường sandbox không có outbound network tới endpoint Gemini. | **Medium** | Chạy probe live LLM ngoài sandbox với 10 câu tự nhiên thực tế và đo latency/JSON validity. | **NOT TESTED** |
+| **GĐ 2: Multi-Turn Context (`session_id`) Web → API → AI** | `ai-service/api/handlers.py` (`handle_plan_request`, `handle_replan_request`), `ai-service/intent/context_manager.py`, `web/src/app/api/ai/quick-plan/route.ts`, `web/src/app/api/ai/replan/route.ts` | Backend handler + Next.js API route đã nối `session_id` và PASS test 5 lượt (`test_stage2_multi_turn_session_context_across_handlers`). **Audit phát hiện:** `Select-String` trên `web/src/app/planner/page.tsx` trả về **0 dòng** chứa `sessionId` / `session_id`! | **FAIL (Web UI chưa truyền `sessionId`)** | `web/src/app/planner/page.tsx` chưa khởi tạo và chưa gửi `sessionId` trong payload gọi `/api/ai/quick-plan` và `/api/ai/replan`. | **High** | Tạo `plannerSessionId` ổn định theo phiên trong `web/src/app/planner/page.tsx` và gửi kèm lên `/api/ai/quick-plan` & `/api/ai/replan`. | **PARTIALLY VERIFIED** |
+| **GĐ 3: Semantic Vector Search (`HybridRetriever`)** | `ai-service/retrieval/hybrid_retriever.py` (`_build_semantic_vector`, `_cosine_similarity`, `search`) | PASS `test_stage3_semantic_search_with_hard_filters` tại Đà Nẵng, Huế, Hà Nội; bộ lọc `must_avoid` & `has_elderly` chạy trước scoring. **Audit phát hiện:** chưa có `embeddings_cache.json` như nêu trong roadmap. | **PASS (Semantic + Hard Filter)** | Hiện dùng concept + char 3-gram vector tính trực tiếp trong RAM, chưa dùng dense neural embedding + cache đĩa `embeddings_cache.json`. | **Low** | Nếu triển khai neural embedding sau này, bổ sung cache đĩa `embeddings_cache.json` để tránh gọi API lặp. | **PARTIALLY VERIFIED** |
+| **GĐ 4: Destination Tags & Data Quality** | `ai-service/models/destination.py` (`tags`), `ai-service/data/loader.py` (`derive_destination_tags`), `ai-service/engine/scoring.py` | PASS `test_stage4_and_stage5_tags_and_feedback_loop`. **Audit probe trên 3 TP demo (offline CSV):** Đà Nẵng 93 (`no_tags=14`, `auto=93`), Huế 45 (`no_tags=9`, `auto=45`, `cafes=0`), Hà Nội 114 (`no_tags=12`, `auto=114`). | **PASS (Code)** / **PARTIALLY VERIFIED (Rule tags)** | `derive_destination_tags` gắn tag `"mát mẻ"` cho mọi `"bảo tàng"`/`"nhà hàng"` kể cả khi DB không có dữ liệu máy lạnh; 100% CSV offline có `auto_classified=True`. | **Medium** | Bỏ suy diễn `"mát mẻ"` theo tên loại hình chung chung nếu không có từ khóa thực tế (`máy lạnh`, `điều hòa`); bổ sung dữ liệu xác minh từ Admin. | **PARTIALLY VERIFIED** |
+| **GĐ 5: Feedback Loop (`FeedbackTracker`)** | `ai-service/engine/feedback.py` (`FeedbackTracker`), `ai-service/api/handlers.py`, `ai-service/engine/scoring.py` | PASS unit test giảm điểm có giới hạn (`-4.0`/lần, max `-24.0`, không PII). **Audit phát hiện:** chỉ lưu trong RAM (mất khi restart) và `engine/replanner.py` chưa tự gọi `record_rejection` khi đổi/xóa điểm. | **PASS (Unit)** / **PARTIALLY VERIFIED (Persistence)** | Chưa có persistent storage (SQLite/JSON/DB); `replanner.py` chưa hook `feedback_tracker.record_rejection`; điểm phạt dùng chung toàn cục theo `dest_id`. | **Medium** | Lưu feedback ra bảng DB hoặc file JSON bền vững và hook vào `VistaReplannerEngine.replan_itinerary` khi người dùng đổi/bỏ điểm. | **PARTIALLY VERIFIED** |
+| **Lỗi A: Cafe Discovery (20 phrasings)** | `intent_parser.py`, `hybrid_retriever.py`, `planner.py`, `replanner.py`, `routing.py` | PASS `test_bug1_cafe_20_vietnamese_phrasings` (20/20 truy vấn tại Hà Nội có kết quả), PASS cảnh báo thiếu cafe tại Huế (`test_bug1_cafe_gap_warning_when_province_has_no_cafes`). Kho offline: Đà Nẵng 26, Hà Nội 26, Thừa Thiên Huế 0. | **PASS (Offline CSV)** | Kho CSV/OSM offline tại Thừa Thiên Huế có **0** điểm cafe (dữ liệu thật nằm trong PostgreSQL khi Backend chạy). | **Medium** | Admin bổ sung/đồng bộ các quán cafe Huế (`Cafe Muối Huế`...) khi chạy cùng PostgreSQL Backend. | **VERIFIED (Offline)** / **NOT TESTED (Live DB)** |
+| **Lỗi B: Full-Day Itinerary (10 tỉnh)** | `engine/timeline.py` (`get_day_slot_names`), `engine/planner.py`, `engine/routing.py` | Probe 10 tỉnh 1 ngày: **10/10** trả `status=200`, `4 stops`, `0` trùng ID. **7/10** tỉnh đủ `MORNING → NOON → AFTERNOON → EVENING`; **3/10** (`Kiên Giang`, `Ninh Bình`, `Lào Cai`) dừng ở `AFTERNOON` (`17:00–17:14`), và không tách slot `DINNER` riêng khỏi `EVENING`. | **PASS (4 stops, 0 dup)** / **PARTIALLY VERIFIED (Evening/Dinner)** | Một số tỉnh ít điểm mở cửa sau `18:00` trong bộ lọc `EVENING`, và kiến trúc hiện tại gộp ăn tối vào `EVENING` thay vì slot `DINNER` riêng. | **Low** | Bổ sung cảnh báo rõ nếu thiếu điểm sau `17:30`; cân nhắc tách `DINNER` nếu sản phẩm yêu cầu bữa tối cố định. | **PARTIALLY VERIFIED** |
+| **Lỗi C: Image Sync (Admin → DB → AI → Web)** | `models/reason.py`, `engine/timeline.py`, `web/src/app/api/ai/quick-plan/route.ts`, `web/src/app/planner/page.tsx` | Unit test `test_bug3_admin_photo_url_propagated_and_cleared_in_ai_response` PASS (`photo_url` truyền từ `Destination` qua `ActivitySlot`, xóa ảnh trả `""`). `npx tsc --noEmit` PASS. **Chưa test upload/xóa ảnh thực tế trên trình duyệt + PostgreSQL live.** | **PASS (Unit + TSC)** / **NOT TESTED (Live E2E)** | Backend `:8080` và Web `:3000` không chạy trong sandbox nên chưa xác minh live upload → DB → reload trang. | **High** | Chạy kiểm thử thao tác thật trên Admin UI (`localhost:3000/destinations`) → `/planner` khi bật đủ 3 service. | **PARTIALLY VERIFIED** |
+| **Lỗi D: Live Backend Sync (`:8080` ↔ `:8000`)** | `ai-service/data/loader.py` (`sync_from_backend`) | Port `8080` và `8000` không lắng nghe (`False`); toàn bộ test chạy với `DISABLE_BACKEND_SYNC=1`. | **NOT TESTED** | Không có Java Backend + PostgreSQL đang chạy trong sandbox. | **High** | Khởi động Backend `:8080` + AI `:8000` ngoài sandbox và kiểm tra log `[DataLoader] Synced ... destinations from backend`. | **NOT TESTED** |
+| **API Contract & Regression Suite** | `main.py`, `standalone_server.py`, `api/handlers.py`, `web/` | `py_compile` PASS; **31/31** unit/integration/E2E tests PASS (`110.121s`); `cd web && npx tsc --noEmit` PASS (exit code 0). | **PASS** | — | — | Duy trì chạy bộ test này trước mỗi lần release. | **VERIFIED** |
+
+---
+
+## 2. PHÂN LOẠI BẰNG CHỨNG KIỂM THỬ (PHẦN 4)
+
+- **Unit & Offline Integration Tests (đã chạy trực tiếp):**
+  - `python -m unittest tests/test_intelligence_roadmap.py tests/test_three_critical_fixes.py tests/test_e2e_100_scenarios.py tests/test_hybrid_ai_upgrades.py tests/test_plausibility_regressions.py tests/test_server_contract.py -v` → **31/31 PASS (`110.121s`)** trên bộ CSV offline `2.294` địa điểm (`DISABLE_BACKEND_SYNC=1`).
+  - `cd web && npx tsc --noEmit` → **PASS (exit code 0)**.
+  - Audit probe script (`audit_probe.py`) → kiểm tra 3 thành phố demo + 10 lịch trình 1 ngày + false-positive `has_elderly`.
+- **Mock Tests (KHÔNG tính là bằng chứng LLM thật):**
+  - `test_stage1_30_complex_prompts_and_hybrid_llm_validator` dùng `unittest.mock.patch` cho `call_gemini_json`.
+- **Live API / Live LLM / Live Browser Tests:**
+  - **NOT TESTED** trong sandbox vì các cổng `8080`, `8000`, `3000` không hoạt động và sandbox không có kết nối mạng ngoài.
+
+---
+
+## 3. KẾT LUẬN & VIỆC CẦN LÀM TIẾP (TRƯỚC KHI PRODUCTION)
+
+1. **[High] Nối `sessionId` tại `web/src/app/planner/page.tsx`:** Hiện mới nối ở Next.js API route và Python AI; giao diện `/planner` chưa gửi `sessionId`.
+2. **[High] Sửa false-positive `has_elderly` ở `intent_parser.py`:** Không bật `has_elderly` cho triệu chứng đơn lẻ không gắn với đoàn/vận động (như `"đau khớp tay"`).
+3. **[High] Kiểm thử Live Backend Sync & Image Sync trên môi trường thật:** Chạy đủ `backend (:8080)` + `ai-service (:8000)` + `web (:3000)`, upload/đổi/xóa ảnh ở Admin và kiểm tra đồng bộ trực tiếp trên `/planner`.
+4. **[Medium] Persistence cho `FeedbackTracker` & Hook vào `replanner.py`:** Lưu dữ liệu feedback ra DB/JSON để không mất khi restart service.

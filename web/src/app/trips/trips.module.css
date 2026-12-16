@@ -2326,7 +2326,7 @@
   border-radius: 16px;
   box-shadow: 0 12px 36px -8px rgba(10, 32, 60, 0.28);
   transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.28s ease, box-shadow 0.28s ease;
-  height: 212px;
+  min-height: 152px;
 }
 
 .ticketCard:hover {
@@ -2340,11 +2340,11 @@
 }
 
 .ticketMediaZone {
-  flex: 0 0 272px;
-  width: 272px;
-  min-width: 272px;
-  max-width: 272px;
-  height: 100%;
+  flex: 0 0 196px;
+  width: 196px;
+  min-width: 196px;
+  max-width: 196px;
+  min-height: 152px;
   position: relative;
   border-radius: 15px 0 0 15px;
   overflow: hidden;
@@ -2704,22 +2704,70 @@
   width: fit-content;
 }
 
-/* Right Column: Progress & Action Zone (~220px) */
+/* Right Column: Tear-off Boarding Stub (~204px) */
 .ticketActionZone {
-  flex: 0 0 220px;
-  width: 220px;
-  border-left: 1px solid rgba(203, 213, 225, 0.7);
-  padding: 16px 20px 20px;
+  flex: 0 0 204px;
+  width: 204px;
+  border-left: 1.5px dashed rgba(148, 163, 184, 0.65);
+  padding: 12px 16px 14px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   align-items: stretch;
   position: relative;
+  background: rgba(255, 255, 255, 0.32);
+  border-radius: 0 15px 15px 0;
+}
+
+.ticketActionZone::before,
+.ticketActionZone::after {
+  content: '';
+  position: absolute;
+  left: -8px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: rgba(24, 62, 102, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  z-index: 2;
+}
+
+.ticketActionZone::before {
+  top: -8px;
+}
+
+.ticketActionZone::after {
+  bottom: -8px;
 }
 
 .ticketActionTop {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.boardingCodeBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #EFF6FF;
+  color: #103B5C;
+  border: 1px solid #BFDBFE;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.boardingStubCode {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  letter-spacing: 0.05em;
 }
 
 .ticketMoreBtn {

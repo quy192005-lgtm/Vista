@@ -1,19 +1,3 @@
-import csv
-import os
-import re
-import json
-import urllib.request
-import urllib.error
-from typing import List, Dict, Any, Optional
-import config
-
-try:
-    import httpx
-    HAS_HTTPX = True
-except ImportError:
-    HAS_HTTPX = False
-
-import csv
 import os
 import re
 import json
@@ -22,6 +6,7 @@ import urllib.error
 from typing import List, Dict, Any, Optional
 import config
 from data.loader import data_loader
+from retrieval.hybrid_retriever import HybridRetriever
 
 try:
     import httpx
@@ -53,13 +38,32 @@ class DestinationRagEngine:
         ]
         print(f"[RAG Engine] Loaded {len(self.destinations)} destinations from data_loader")
 
-    def search_destinations(self, province: str, query: str = "", limit: int = 10) -> List[Dict[str, Any]]:
+    def search_destinations(
+        self,
+        province: str,
+        query: str = "",
+        limit: int = 10,
+        must_avoid: Optional[List[str]] = None,
+        has_elderly: bool = False,
+        max_price_vnd: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        if config.ENABLE_HYBRID_RETRIEVAL:
+            if province:
+                data_loader.sync_from_backend(province=province)
+            return HybridRetriever.search(
+                province=province,
+                query=query,
+                limit=limit,
+                must_avoid=must_avoid,
+                has_elderly=has_elderly,
+                max_price_vnd=max_price_vnd,
+            )
+
         norm_q = query.lower().strip()
         clean_prov = province.strip() if province else ""
         canonical_prov = data_loader.get_canonical_province_name(clean_prov) if clean_prov else None
 
         if clean_prov and not canonical_prov:
-            # Province was specified but is unsupported / unknown in Vietnam: do not return arbitrary nationwide spots
             return []
 
         source_list = self.destinations
@@ -214,9 +218,6 @@ class DestinationRagEngine:
             return self._sanitize_answer(answer)
 
         return self._build_grounded_fallback(user_question, province, context_places)
-
-# Global singleton
-rag_engine = DestinationRagEngine()
 
 # Global singleton
 rag_engine = DestinationRagEngine()

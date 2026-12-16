@@ -4,6 +4,8 @@ import json
 import re
 import hashlib
 import unicodedata
+import urllib.request
+import urllib.parse
 from datetime import datetime, timezone
 from typing import List, Dict, Optional, Tuple, Any
 from models.destination import Destination
@@ -104,6 +106,98 @@ def has_exact_token(token: str, text: str, exclude_prefix: Optional[str] = None)
 
     return bool(re.search(pattern, norm_text, re.IGNORECASE))
 
+def derive_destination_tags(
+    name: str,
+    category: str,
+    description: str,
+    indoor_outdoor: str,
+    walking_load: str,
+) -> Tuple[List[str], str]:
+    """
+    Derives standardized semantic tags strictly from verified/explicit evidence.
+    Never assumes 'máy lạnh' or 'mát mẻ' just from 'bảo tàng' or 'nhà hàng'.
+    """
+    tags: List[str] = []
+    txt = f"{name} {category} {description}".lower()
+    if indoor_outdoor == "INDOOR":
+        tags.append("trong nhà")
+    elif indoor_outdoor == "OUTDOOR":
+        tags.append("ngoài trời")
+    if walking_load == "LIGHT":
+        tags.append("ít đi bộ")
+    if any(k in txt for k in ["máy lạnh", "điều hòa"]):
+        tags.append("máy lạnh")
+    if any(k in txt for k in ["cà phê", "café", "cafe", "coffee", "roastery", "tiệm trà"]):
+        tags.append("cà phê")
+    if any(k in txt for k in ["yên tĩnh", "thanh bình"]):
+        tags.append("yên tĩnh")
+    if any(k in txt for k in ["view biển", "view sông", "ngắm cảnh", "cảnh quan", "hoàng hôn"]):
+        tags.append("ngắm cảnh")
+    if any(k in txt for k in ["di tích", "lịch sử", "cố đô", "phố cổ", "bảo tàng", "lăng"]):
+        tags.append("di sản")
+    deduped = list(dict.fromkeys(tags))
+    return deduped, ("INFERRED" if deduped else "NONE")
+
+
+def compute_destination_integrity(
+    latitude: float,
+    longitude: float,
+    price_min: int,
+    price_max: int,
+    opening_hours: Optional[Dict[str, str]],
+    photo_url: Optional[str],
+    last_verified_at: Optional[str],
+    data_source: str,
+    auto_classified: bool,
+) -> Tuple[str, float, str]:
+    """
+    Computes (verification_status, data_confidence, data_freshness).
+    Rule: Auto-classified records are NEVER marked as VERIFIED.
+    """
+    coords_ok = (8.0 <= latitude <= 24.0 and 102.0 <= longitude <= 110.0)
+    price_ok = (0 <= price_min <= price_max)
+    has_hours = bool(opening_hours and len(opening_hours) > 0)
+    has_photo = bool(photo_url and str(photo_url).strip())
+
+    freshness = "UNKNOWN"
+    if last_verified_at:
+        try:
+            dt_v = datetime.fromisoformat(str(last_verified_at).replace("Z", "+00:00"))
+            if dt_v.tzinfo is None:
+                dt_v = dt_v.replace(tzinfo=timezone.utc)
+            age_days = (datetime.now(timezone.utc) - dt_v).days
+            freshness = "FRESH" if age_days <= 180 else "STALE"
+        except Exception:
+            freshness = "UNKNOWN"
+
+    if auto_classified:
+        status = "ESTIMATED" if data_source in ("VISTA_CURATED_CSV", "VISTA_CURATED", "BACKEND_POSTGRES") else "UNVERIFIED"
+    elif last_verified_at and coords_ok and price_ok:
+        status = "VERIFIED"
+    elif data_source in ("VISTA_CURATED_CSV", "VISTA_CURATED", "BACKEND_POSTGRES") and coords_ok and price_ok:
+        status = "ESTIMATED"
+    else:
+        status = "UNVERIFIED"
+
+    conf = 0.40
+    if coords_ok:
+        conf += 0.20
+    if price_ok:
+        conf += 0.10
+    if has_hours:
+        conf += 0.10
+    if has_photo:
+        conf += 0.05
+    if freshness == "FRESH":
+        conf += 0.15
+    elif freshness == "STALE":
+        conf += 0.05
+    if auto_classified:
+        conf -= 0.15
+    conf = round(max(0.05, min(1.0, conf)), 2)
+    return status, conf, freshness
+
+
 DEFAULT_CSV_PATH = "../../backend/src/main/resources/db/seed/demo_destinations_seed.csv"
 
 class DestinationDataLoader:
@@ -187,396 +281,9 @@ class DestinationDataLoader:
                     col_map[clean_col] = c_idx
 
             for idx, row in enumerate(reader):
-                if len(row) < 7:
-                    continue
-                name = row[0].strip()
-                province = row[1].strip()
-                category = row[2].strip()
-                try:
-                    lat = float(row[3].strip())
-                    lng = float(row[4].strip())
-                except ValueError:
-                    continue
-
-                try:
-                    p_min = int(float(row[5].strip()))
-                except ValueError:
-                    p_min = 0
-
-                try:
-                    p_max = int(float(row[6].strip()))
-                except ValueError:
-                    p_max = p_min
-
-                raw_hours = row[7].strip() if len(row) > 7 else ""
-                opening_hours = {}
-                hours_invalid_json = False
-                if raw_hours.startswith("{"):
-                    try:
-                        opening_hours = json.loads(raw_hours)
-                    except Exception:
-                        hours_invalid_json = True
-
-                description = row[10].strip() if len(row) > 10 else ""
-                photo_url = row[11].strip() if len(row) > 11 else ""
-
-                # Stable ID computation (SHA-256 hash if ID column not present or empty)
-                csv_id = row[12].strip() if len(row) > 12 and row[12].strip() else ""
-                if csv_id:
-                    dest_id = csv_id
-                else:
-                    hash_key = f"{name}|{province}|{lat:.5f}|{lng:.5f}".encode("utf-8")
-                    dest_id = f"dest-{hashlib.sha256(hash_key).hexdigest()[:8]}"
-
-                # Classification Evidence Tracker
-                evidence: List[str] = []
-                auto_classified = True
-
-                # Check explicit CSV columns first (CSV priority)
-                csv_walking = row[col_map["walking_load"]].strip().upper() if "walking_load" in col_map and len(row) > col_map["walking_load"] else ""
-                csv_indoor_outdoor = row[col_map["indoor_outdoor"]].strip().upper() if "indoor_outdoor" in col_map and len(row) > col_map["indoor_outdoor"] else ""
-
-                primary_text = f"{name} {category}"
-                sec_text = description
-                cat_clean = normalize_text(category)
-                name_clean = normalize_text(name)
-
-                # 1. Walking Load Classification
-                if csv_walking in ("LIGHT", "MODERATE", "STRENUOUS"):
-                    walking_load = csv_walking
-                    auto_classified = False
-                    evidence.append(f"walking_load: loaded explicitly from CSV ({csv_walking})")
-                else:
-                    # Rule 3d: Do not treat 'núi/đèo/đỉnh/thác/hang/động' as STRENUOUS if category is leisure, hot springs, spa, museum, dining
-                    is_strenuous_exempt = any(
-                        k in cat_clean or k in name_clean
-                        for k in ["nghỉ dưỡng", "suối khoáng", "khoáng nóng", "spa", "bảo tàng", "quán ăn", "ăn uống", "ẩm thực", "khu vui chơi", "resort", "massage"]
-                    )
-
-                    strenuous_tokens = ["đèo", "núi", "đỉnh", "hang", "thác", "trekking", "phượt", "leo núi", "leo dốc"]
-                    light_tokens = ["quán", "cà phê", "cafe", "chè", "nghỉ dưỡng", "du thuyền", "nhà hàng", "massage", "spa", "bảo tàng"]
-
-                    walking_load = "MODERATE"
-                    is_strenuous = False
-
-                    if not is_strenuous_exempt:
-                        is_strenuous = any(has_exact_token(tok, primary_text) for tok in strenuous_tokens)
-                        if not is_strenuous and has_exact_token("động", primary_text, exclude_prefix="hoạt"):
-                            is_strenuous = True
-                            evidence.append("walking_load: matched 'động' (excluded 'hoạt động')")
-                        elif is_strenuous:
-                            matched_tok = next(tok for tok in strenuous_tokens if has_exact_token(tok, primary_text))
-                            evidence.append(f"walking_load: matched strenuous token '{matched_tok}' in primary")
-
-                        if not is_strenuous and sec_text:
-                            if any(has_exact_token(tok, sec_text) for tok in ["trekking", "leo núi hiểm trở"]):
-                                is_strenuous = True
-                                evidence.append("walking_load: matched strenuous token in description")
-                    else:
-                        evidence.append("walking_load: exempted from STRENUOUS due to leisure/hot spring/spa/museum category")
-
-                    if is_strenuous:
-                        walking_load = "STRENUOUS"
-                    else:
-                        is_light = any(has_exact_token(tok, primary_text) for tok in light_tokens) or any(k in cat_clean for k in ["spa", "nghỉ dưỡng", "suối khoáng"])
-                        if is_light:
-                            walking_load = "LIGHT"
-                            evidence.append("walking_load: matched light / leisure token")
-
-                # 2. Indoor / Outdoor Classification
-                if csv_indoor_outdoor in ("INDOOR", "OUTDOOR", "MIXED"):
-                    indoor_outdoor = csv_indoor_outdoor
-                    evidence.append(f"indoor_outdoor: loaded explicitly from CSV ({csv_indoor_outdoor})")
-                else:
-                    indoor_tokens = ["bảo tàng", "nhà ga", "quán", "ẩm thực", "nhà hàng", "trung tâm thương mại", "siêu thị", "nhà hát"]
-                    outdoor_tokens = ["biển", "bãi biển", "bãi tắm", "đảo", "núi", "đèo", "thác", "sinh thái", "vườn", "công viên"]
-
-                    indoor_outdoor = "MIXED"
-                    if any(has_exact_token(tok, primary_text) for tok in indoor_tokens):
-                        matched_tok = next(tok for tok in indoor_tokens if has_exact_token(tok, primary_text))
-                        indoor_outdoor = "INDOOR"
-                        evidence.append(f"indoor_outdoor: matched indoor token '{matched_tok}'")
-                    elif any(has_exact_token(tok, primary_text) for tok in outdoor_tokens):
-                        matched_tok = next(tok for tok in outdoor_tokens if has_exact_token(tok, primary_text))
-                        indoor_outdoor = "OUTDOOR"
-                        evidence.append(f"indoor_outdoor: matched outdoor token '{matched_tok}'")
-                    elif has_exact_token("cầu", primary_text, exclude_prefix="yêu"):
-                        indoor_outdoor = "OUTDOOR"
-                        evidence.append("indoor_outdoor: matched 'cầu' (excluded 'yêu cầu')")
-                    elif sec_text:
-                        if has_exact_token("trong nhà", sec_text):
-                            indoor_outdoor = "INDOOR"
-                            evidence.append("indoor_outdoor: matched 'trong nhà' in description")
-                        elif has_exact_token("ngoài trời", sec_text):
-                            indoor_outdoor = "OUTDOOR"
-                            evidence.append("indoor_outdoor: matched 'ngoài trời' in description")
-
-                # 3. Suitable Slots & Best Time Classification (Giai đoạn 4.1, 4.2, 5.3)
-                is_temple = any(has_exact_token(tok, primary_text) for tok in ["chùa", "đền", "miếu", "lăng", "nhà thờ", "tu viện", "thiền viện", "thánh thất"])
-                is_night_food_or_market = any(
-                    has_exact_token(tok, primary_text)
-                    for tok in ["chợ đêm", "phố ẩm thực", "phố đêm", "ăn đêm", "ốc đêm", "bùi viện", "vĩnh khánh", "tạ hiện"]
-                )
-                is_market = has_exact_token("chợ", primary_text) and not is_night_food_or_market and not has_exact_token("chợ lớn", primary_text)
-                is_food = (
-                    not is_temple
-                    and (
-                        any(has_exact_token(tok, primary_text) for tok in ["ẩm thực", "quán", "bún", "cơm", "bánh", "chè", "đặc sản", "nhà hàng", "phở", "hải sản", "lẩu", "nướng", "mì", "mỳ", "hủ tiếu"])
-                        or is_market
-                    )
-                )
-                is_night = (
-                    is_night_food_or_market
-                    or any(has_exact_token(tok, primary_text) for tok in ["sông", "đêm", "phố đi bộ", "du thuyền"])
-                    or has_exact_token("cầu", primary_text, exclude_prefix="yêu")
-                )
-                is_morning = any(has_exact_token(tok, primary_text) for tok in ["núi", "đèo", "chùa", "đền", "thắng cảnh", "vịnh", "di tích", "chợ nổi"])
-                is_beach = any(has_exact_token(tok, primary_text) for tok in ["bãi biển", "bãi tắm", "bãi sao", "bãi khem", "bãi dài", "biển mỹ khê", "biển nha trang", "kỳ co"])
-
-                # Determine best_time from CSV or infer
-                csv_best_time = row[col_map["best_time"]].strip().upper() if "best_time" in col_map and len(row) > col_map["best_time"] and row[col_map["best_time"]].strip() else ""
-                if csv_best_time:
-                    best_time = csv_best_time
-                elif is_night_food_or_market:
-                    best_time = "NIGHT"
-                elif any(has_exact_token(tok, primary_text) for tok in ["phố đi bộ", "du thuyền"]):
-                    best_time = "EVENING"
-                elif is_beach:
-                    best_time = "EARLY_OR_LATE"
-                elif has_exact_token("chợ nổi", primary_text) or (is_market and not any(has_exact_token(tok, primary_text) for tok in ["ẩm thực", "ăn uống"])):
-                    best_time = "MORNING"
-                elif is_food:
-                    best_time = "NOON"
-                elif is_morning:
-                    best_time = "MORNING"
-                else:
-                    best_time = "ANY"
-
-                suitable_slots = []
-                if is_night_food_or_market:
-                    # Night food streets and night markets ONLY fit EVENING/NIGHT (never NOON at 11:45)
-                    suitable_slots.extend(["EVENING", "NIGHT"])
-                    evidence.append("suitable_slots: night food/market restricted to EVENING/NIGHT")
-                else:
-                    if is_food:
-                        suitable_slots.extend(["NOON", "EVENING"])
-                        evidence.append("suitable_slots: matched culinary token")
-                    if is_night:
-                        suitable_slots.extend(["EVENING", "NIGHT"])
-                        evidence.append("suitable_slots: matched night/bridge token")
-                    if is_morning or is_market or is_beach:
-                        suitable_slots.append("MORNING")
-                        evidence.append("suitable_slots: matched morning scenic/culture/market token")
-                    if is_beach:
-                        suitable_slots.append("AFTERNOON")
-                if not suitable_slots:
-                    suitable_slots = ["MORNING", "AFTERNOON"]
-
-                # 4. Geographic Cluster ID & Sub-Region Inference (Giai đoạn 1.3, 2.2, 5.3)
-                csv_cluster = row[col_map["cluster_id"]].strip() if "cluster_id" in col_map and len(row) > col_map["cluster_id"] and row[col_map["cluster_id"]].strip() else ""
-                prov_key = normalize_province_key(province)
-                name_low = normalize_text(name)
-                sub_region: Optional[str] = None
-
-                if csv_cluster:
-                    cluster_id = csv_cluster
-                elif prov_key == "an giang":
-                    if any(k in name_low for k in ["nam du", "hòn sơn", "an thới", "phú quốc", "hải vương"]):
-                        cluster_id = "OUTLIER_KIEN_GIANG_ISLAND"
-                    else:
-                        cluster_id = "MAINLAND_AN_GIANG"
-                elif prov_key == "quang ninh":
-                    if "sơn đoòng" in name_low:
-                        cluster_id = "OUTLIER_QUANG_BINH"
-                    else:
-                        cluster_id = "MAINLAND_QUANG_NINH"
-                elif prov_key == "kien giang":
-                    if lng < 104.5 or any(k in name_low for k in ["phú quốc", "bãi sao", "bãi khem", "hòn thơm", "vinwonders", "safari", "bún quậy", "hàm ninh", "dinh cậu", "suối tranh"]):
-                        cluster_id = "ISLAND_PHU_QUOC"
-                        sub_region = "Phú Quốc"
-                    elif "nam du" in name_low:
-                        cluster_id = "ISLAND_NAM_DU"
-                        sub_region = "Nam Du"
-                    elif "hòn sơn" in name_low:
-                        cluster_id = "ISLAND_HON_SON"
-                        sub_region = "Hòn Sơn"
-                    else:
-                        cluster_id = "MAINLAND_KIEN_GIANG"
-                        sub_region = "Hà Tiên" if "hà tiên" in name_low else "Rạch Giá"
-                elif prov_key == "ba ria vung tau":
-                    if lat < 9.2 or "côn đảo" in name_low:
-                        cluster_id = "ISLAND_CON_DAO"
-                        sub_region = "Côn Đảo"
-                    else:
-                        cluster_id = "MAINLAND_BRVT"
-                        sub_region = "Vũng Tàu"
-                elif prov_key == "quang ngai":
-                    if "lý sơn" in name_low or lng > 109.05:
-                        cluster_id = "ISLAND_LY_SON"
-                        sub_region = "Lý Sơn"
-                    else:
-                        cluster_id = "MAINLAND_QUANG_NGAI"
-                elif prov_key == "binh thuan":
-                    if "phú quý" in name_low or (lat < 10.6 and lng > 108.8):
-                        cluster_id = "ISLAND_PHU_QUY"
-                        sub_region = "Phú Quý"
-                    else:
-                        cluster_id = "MAINLAND_BINH_THUAN"
-                        if any(k in name_low for k in ["mũi né", "phan thiết"]):
-                            sub_region = "Mũi Né"
-                elif prov_key == "hai phong":
-                    if any(k in name_low for k in ["cát bà", "lan hạ"]):
-                        cluster_id = "ISLAND_CAT_BA"
-                        sub_region = "Cát Bà"
-                    else:
-                        cluster_id = "MAINLAND_HAI_PHONG"
-                elif prov_key == "quang nam":
-                    if "cù lao chàm" in name_low:
-                        cluster_id = "ISLAND_CU_LAO_CHAM"
-                        sub_region = "Cù Lao Chàm"
-                    elif "mỹ sơn" in name_low:
-                        cluster_id = "OUTLIER_MY_SON"
-                        sub_region = "Mỹ Sơn"
-                    else:
-                        cluster_id = "MAINLAND_QUANG_NAM"
-                        if "hội an" in name_low or (15.84 <= lat <= 15.93 and 108.30 <= lng <= 108.38):
-                            sub_region = "Hội An"
-                elif prov_key == "thua thien hue":
-                    if any(k in name_low for k in ["lăng cô", "lập an", "bạch mã", "hải vân"]):
-                        cluster_id = "OUTLIER_LANG_CO"
-                        sub_region = "Lăng Cô"
-                    else:
-                        cluster_id = "MAINLAND_HUE"
-                        sub_region = "Huế"
-                elif prov_key == "da nang":
-                    if any(k in name_low for k in ["bà nà", "núi thần tài", "hải vân"]):
-                        cluster_id = "OUTLIER_BANA_WEST"
-                        sub_region = "Bà Nà"
-                    else:
-                        cluster_id = "MAINLAND_DA_NANG"
-                        sub_region = "Đà Nẵng"
-                elif prov_key == "lam dong":
-                    if "bảo lộc" in name_low or lat < 11.65:
-                        cluster_id = "OUTLIER_BAO_LOC"
-                        sub_region = "Bảo Lộc"
-                    else:
-                        cluster_id = "MAINLAND_LAM_DONG"
-                        sub_region = "Đà Lạt"
-                elif prov_key == "lao cai":
-                    cluster_id = "MAINLAND_LAO_CAI"
-                    if any(k in name_low for k in ["sa pa", "sapa", "fansipan", "cát cát", "hàm rồng", "mường hoa", "ô quy hồ"]):
-                        sub_region = "Sa Pa"
-                elif prov_key == "khanh hoa":
-                    cluster_id = "MAINLAND_KHANH_HOA"
-                    if "nha trang" in name_low or (12.15 <= lat <= 12.35):
-                        sub_region = "Nha Trang"
-                elif prov_key == "quang ninh":
-                    if "cô tô" in name_low:
-                        cluster_id = "ISLAND_CO_TO"
-                        sub_region = "Cô Tô"
-                    elif "yên tử" in name_low:
-                        cluster_id = "OUTLIER_YEN_TU"
-                        sub_region = "Yên Tử"
-                    else:
-                        cluster_id = "MAINLAND_QUANG_NINH"
-                        sub_region = "Hạ Long"
-                else:
-                    cluster_id = f"MAINLAND_{prov_key.upper().replace(' ', '_')}"
-
-                # 5. Duration, Booking & Stairs Level Inference (Giai đoạn 4.3, 5.3)
-                is_major_complex = (
-                    p_min >= 500000
-                    or any(k in name_low for k in ["bà nà", "vinwonders", "safari", "sun world", "núi thần tài", "suối tiên", "đầm sen"])
-                )
-                is_half_day_heritage = (
-                    p_min >= 200000
-                    or any(k in name_low for k in ["đại nội", "hoàng thành", "địa đạo củ chi", "tràng an", "tam cốc", "tam chúc", "bái đính", "vịnh hạ long"])
-                )
-                if is_major_complex:
-                    min_duration_min = 180
-                    avg_duration_min = 210
-                    # Major complexes like Bà Nà Hills / VinWonders should not be scheduled in EVENING
-                    suitable_slots = [s for s in suitable_slots if s in ("MORNING", "AFTERNOON")] or ["MORNING", "AFTERNOON"]
-                elif is_half_day_heritage:
-                    min_duration_min = 90
-                    avg_duration_min = 150
-                elif is_food:
-                    min_duration_min = 45
-                    avg_duration_min = 60 if any(k in name_low for k in ["chè", "bánh mì", "cà phê", "cafe"]) else 75
-                else:
-                    min_duration_min = 60
-                    avg_duration_min = 120 if walking_load == "STRENUOUS" else 60 if walking_load == "LIGHT" else 90
-
-                if "min_duration_min" in col_map and len(row) > col_map["min_duration_min"] and row[col_map["min_duration_min"]].strip():
-                    try:
-                        min_duration_min = int(float(row[col_map["min_duration_min"]].strip()))
-                    except ValueError:
-                        pass
-
-                requires_booking = bool(
-                    p_min >= 300000
-                    or any(k in name_low for k in ["du thuyền", "cáp treo", "vinwonders", "bà nà", "safari", "show"])
-                )
-                if "requires_booking" in col_map and len(row) > col_map["requires_booking"] and row[col_map["requires_booking"]].strip():
-                    requires_booking = row[col_map["requires_booking"]].strip().lower() in ("true", "1", "yes")
-
-                csv_stairs = row[col_map["stairs_level"]].strip().upper() if "stairs_level" in col_map and len(row) > col_map["stairs_level"] and row[col_map["stairs_level"]].strip() else ""
-                if csv_stairs:
-                    stairs_level = csv_stairs
-                elif walking_load == "STRENUOUS" or any(k in name_low for k in ["hang múa", "ngũ hành sơn", "chùa hương", "lăng khải định", "núi", "đèo"]):
-                    stairs_level = "HIGH"
-                elif walking_load == "LIGHT":
-                    stairs_level = "LOW"
-                elif auto_classified:
-                    stairs_level = "UNKNOWN"
-                else:
-                    stairs_level = "MEDIUM"
-
-                # P0-1: Read verified_at dynamically from col_map
-                verified_idx = None
-                for k in ["verified_at", "last_verified_at", "last_verified"]:
-                    if k in col_map:
-                        verified_idx = col_map[k]
-                        break
-
-                raw_verified = row[verified_idx].strip() if verified_idx is not None and len(row) > verified_idx else ""
-                last_verified_at = None
-                if raw_verified:
-                    try:
-                        clean_v = raw_verified.replace("Z", "+00:00")
-                        dt_v = datetime.fromisoformat(clean_v)
-                        last_verified_at = dt_v.isoformat()
-                    except Exception:
-                        last_verified_at = None
-
-                dest_obj = Destination(
-                    id=dest_id,
-                    name=name,
-                    province=province,
-                    category=category,
-                    latitude=lat,
-                    longitude=lng,
-                    price_min=p_min,
-                    price_max=p_max,
-                    opening_hours=opening_hours,
-                    avg_duration_min=avg_duration_min,
-                    walking_load=walking_load,
-                    indoor_outdoor=indoor_outdoor,
-                    suitable_slots=list(dict.fromkeys(suitable_slots)),
-                    description=description,
-                    photo_url=photo_url,
-                    last_verified_at=last_verified_at,
-                    data_source="VISTA_CURATED_CSV",
-                    auto_classified=auto_classified,
-                    classification_evidence=evidence,
-                    cluster_id=cluster_id,
-                    sub_region=sub_region,
-                    best_time=best_time,
-                    min_duration_min=min_duration_min,
-                    requires_booking=requires_booking,
-                    stairs_level=stairs_level
-                )
-                loaded.append(dest_obj)
+                dest_obj = self._parse_destination_row(row, col_map, data_source="VISTA_CURATED_CSV")
+                if dest_obj is not None:
+                    loaded.append(dest_obj)
 
         # Tier-2 OpenStreetMap Real POI Supplement (loaded when not running isolated CSV unit tests)
         enable_osm = os.getenv("ENABLE_OSM_SUPPLEMENT")
@@ -593,11 +300,14 @@ class DestinationDataLoader:
             self._load_osm_supplement_into(loaded)
 
         self.destinations = loaded
-        self._by_id = {d.id: d for d in loaded}
-        self._canonical_by_clean_key: Dict[str, str] = {}
-        self._by_canonical: Dict[str, List[Destination]] = {}
+        self._rebuild_indices()
 
-        for d in loaded:
+    def _rebuild_indices(self):
+        self._by_id = {d.id: d for d in self.destinations}
+        self._canonical_by_clean_key = {}
+        self._by_canonical = {}
+
+        for d in self.destinations:
             canonical = d.province.strip()
             clean_k = normalize_province_key(canonical)
             if clean_k and clean_k not in self._canonical_by_clean_key:
@@ -608,6 +318,523 @@ class DestinationDataLoader:
 
         # Retain _by_province as reference to _by_canonical for backwards compatibility
         self._by_province = self._by_canonical
+
+    def _parse_destination_row(
+        self, row: List[Any], col_map: Dict[str, int], data_source: str = "VISTA_CURATED_CSV"
+    ) -> Optional[Destination]:
+        if len(row) < 7:
+            return None
+        name = str(row[0]).strip()
+        province = str(row[1]).strip()
+        category = str(row[2]).strip()
+        if not name or not province:
+            return None
+        try:
+            lat = float(str(row[3]).strip())
+            lng = float(str(row[4]).strip())
+        except ValueError:
+            return None
+
+        try:
+            p_min = int(float(str(row[5]).strip()))
+        except ValueError:
+            p_min = 0
+
+        try:
+            p_max = int(float(str(row[6]).strip()))
+        except ValueError:
+            p_max = p_min
+
+        raw_hours = row[7] if len(row) > 7 else ""
+        opening_hours = {}
+        if isinstance(raw_hours, dict):
+            opening_hours = {k: v for k, v in raw_hours.items() if not str(k).startswith("_")}
+        elif isinstance(raw_hours, str) and raw_hours.strip().startswith("{"):
+            try:
+                parsed = json.loads(raw_hours.strip())
+                if isinstance(parsed, dict):
+                    opening_hours = {k: v for k, v in parsed.items() if not str(k).startswith("_")}
+            except Exception:
+                opening_hours = {}
+
+        description = str(row[10]).strip() if len(row) > 10 and row[10] is not None else ""
+        photo_url = str(row[11]).strip() if len(row) > 11 and row[11] is not None else ""
+
+        csv_id = str(row[12]).strip() if len(row) > 12 and row[12] is not None and str(row[12]).strip() else ""
+        if csv_id:
+            dest_id = csv_id
+        else:
+            hash_key = f"{name}|{province}|{lat:.5f}|{lng:.5f}".encode("utf-8")
+            dest_id = f"dest-{hashlib.sha256(hash_key).hexdigest()[:8]}"
+
+        evidence: List[str] = []
+        auto_classified = True
+
+        csv_walking = row[col_map["walking_load"]].strip().upper() if "walking_load" in col_map and len(row) > col_map["walking_load"] else ""
+        csv_indoor_outdoor = row[col_map["indoor_outdoor"]].strip().upper() if "indoor_outdoor" in col_map and len(row) > col_map["indoor_outdoor"] else ""
+
+        primary_text = f"{name} {category}"
+        sec_text = description
+        cat_clean = normalize_text(category)
+        name_clean = normalize_text(name)
+
+        if csv_walking in ("LIGHT", "MODERATE", "STRENUOUS"):
+            walking_load = csv_walking
+            auto_classified = False
+            evidence.append(f"walking_load: loaded explicitly from CSV ({csv_walking})")
+        else:
+            is_strenuous_exempt = any(
+                k in cat_clean or k in name_clean
+                for k in ["nghỉ dưỡng", "suối khoáng", "khoáng nóng", "spa", "bảo tàng", "quán ăn", "ăn uống", "ẩm thực", "khu vui chơi", "resort", "massage"]
+            )
+            strenuous_tokens = ["đèo", "núi", "đỉnh", "hang", "thác", "trekking", "phượt", "leo núi", "leo dốc"]
+            light_tokens = ["quán", "cà phê", "cafe", "chè", "nghỉ dưỡng", "du thuyền", "nhà hàng", "massage", "spa", "bảo tàng"]
+
+            walking_load = "MODERATE"
+            is_strenuous = False
+
+            if not is_strenuous_exempt:
+                is_strenuous = any(has_exact_token(tok, primary_text) for tok in strenuous_tokens)
+                if not is_strenuous and has_exact_token("động", primary_text, exclude_prefix="hoạt"):
+                    is_strenuous = True
+                    evidence.append("walking_load: matched 'động' (excluded 'hoạt động')")
+                elif is_strenuous:
+                    matched_tok = next(tok for tok in strenuous_tokens if has_exact_token(tok, primary_text))
+                    evidence.append(f"walking_load: matched strenuous token '{matched_tok}' in primary")
+
+                if not is_strenuous and sec_text:
+                    if any(has_exact_token(tok, sec_text) for tok in ["trekking", "leo núi hiểm trở"]):
+                        is_strenuous = True
+                        evidence.append("walking_load: matched strenuous token in description")
+            else:
+                evidence.append("walking_load: exempted from STRENUOUS due to leisure/hot spring/spa/museum category")
+
+            if is_strenuous:
+                walking_load = "STRENUOUS"
+            else:
+                is_light = any(has_exact_token(tok, primary_text) for tok in light_tokens) or any(k in cat_clean for k in ["spa", "nghỉ dưỡng", "suối khoáng"])
+                if is_light:
+                    walking_load = "LIGHT"
+                    evidence.append("walking_load: matched light / leisure token")
+
+        if csv_indoor_outdoor in ("INDOOR", "OUTDOOR", "MIXED"):
+            indoor_outdoor = csv_indoor_outdoor
+            evidence.append(f"indoor_outdoor: loaded explicitly from CSV ({csv_indoor_outdoor})")
+        else:
+            indoor_tokens = ["bảo tàng", "nhà ga", "quán", "ẩm thực", "nhà hàng", "trung tâm thương mại", "siêu thị", "nhà hát"]
+            outdoor_tokens = ["biển", "bãi biển", "bãi tắm", "đảo", "núi", "đèo", "thác", "sinh thái", "vườn", "công viên"]
+
+            indoor_outdoor = "MIXED"
+            if any(has_exact_token(tok, primary_text) for tok in indoor_tokens):
+                matched_tok = next(tok for tok in indoor_tokens if has_exact_token(tok, primary_text))
+                indoor_outdoor = "INDOOR"
+                evidence.append(f"indoor_outdoor: matched indoor token '{matched_tok}'")
+            elif any(has_exact_token(tok, primary_text) for tok in outdoor_tokens):
+                matched_tok = next(tok for tok in outdoor_tokens if has_exact_token(tok, primary_text))
+                indoor_outdoor = "OUTDOOR"
+                evidence.append(f"indoor_outdoor: matched outdoor token '{matched_tok}'")
+            elif has_exact_token("cầu", primary_text, exclude_prefix="yêu"):
+                indoor_outdoor = "OUTDOOR"
+                evidence.append("indoor_outdoor: matched 'cầu' (excluded 'yêu cầu')")
+            elif sec_text:
+                if has_exact_token("trong nhà", sec_text):
+                    indoor_outdoor = "INDOOR"
+                    evidence.append("indoor_outdoor: matched 'trong nhà' in description")
+                elif has_exact_token("ngoài trời", sec_text):
+                    indoor_outdoor = "OUTDOOR"
+                    evidence.append("indoor_outdoor: matched 'ngoài trời' in description")
+
+        is_temple = any(has_exact_token(tok, primary_text) for tok in ["chùa", "đền", "miếu", "lăng", "nhà thờ", "tu viện", "thiền viện", "thánh thất"])
+        is_night_food_or_market = any(
+            has_exact_token(tok, primary_text)
+            for tok in ["chợ đêm", "phố ẩm thực", "phố đêm", "ăn đêm", "ốc đêm", "bùi viện", "vĩnh khánh", "tạ hiện"]
+        )
+        is_market = has_exact_token("chợ", primary_text) and not is_night_food_or_market and not has_exact_token("chợ lớn", primary_text)
+        is_food = (
+            not is_temple
+            and (
+                any(has_exact_token(tok, primary_text) for tok in ["ẩm thực", "quán", "bún", "cơm", "bánh", "chè", "đặc sản", "nhà hàng", "phở", "hải sản", "lẩu", "nướng", "mì", "mỳ", "hủ tiếu"])
+                or is_market
+            )
+        )
+        is_night = (
+            is_night_food_or_market
+            or any(has_exact_token(tok, primary_text) for tok in ["sông", "đêm", "phố đi bộ", "du thuyền"])
+            or has_exact_token("cầu", primary_text, exclude_prefix="yêu")
+        )
+        is_morning = any(has_exact_token(tok, primary_text) for tok in ["núi", "đèo", "chùa", "đền", "thắng cảnh", "vịnh", "di tích", "chợ nổi"])
+        is_beach = any(has_exact_token(tok, primary_text) for tok in ["bãi biển", "bãi tắm", "bãi sao", "bãi khem", "bãi dài", "biển mỹ khê", "biển nha trang", "kỳ co"])
+
+        csv_best_time = row[col_map["best_time"]].strip().upper() if "best_time" in col_map and len(row) > col_map["best_time"] and row[col_map["best_time"]].strip() else ""
+        if csv_best_time:
+            best_time = csv_best_time
+        elif is_night_food_or_market:
+            best_time = "NIGHT"
+        elif any(has_exact_token(tok, primary_text) for tok in ["phố đi bộ", "du thuyền"]):
+            best_time = "EVENING"
+        elif is_beach:
+            best_time = "EARLY_OR_LATE"
+        elif has_exact_token("chợ nổi", primary_text) or (is_market and not any(has_exact_token(tok, primary_text) for tok in ["ẩm thực", "ăn uống"])):
+            best_time = "MORNING"
+        elif is_food:
+            best_time = "NOON"
+        elif is_morning:
+            best_time = "MORNING"
+        else:
+            best_time = "ANY"
+
+        suitable_slots = []
+        if is_night_food_or_market:
+            suitable_slots.extend(["EVENING", "NIGHT"])
+            evidence.append("suitable_slots: night food/market restricted to EVENING/NIGHT")
+        else:
+            if is_food:
+                suitable_slots.extend(["NOON", "EVENING"])
+                evidence.append("suitable_slots: matched culinary token")
+            if is_night:
+                suitable_slots.extend(["EVENING", "NIGHT"])
+                evidence.append("suitable_slots: matched night/bridge token")
+            if is_morning or is_market or is_beach:
+                suitable_slots.append("MORNING")
+                evidence.append("suitable_slots: matched morning scenic/culture/market token")
+            if is_beach:
+                suitable_slots.append("AFTERNOON")
+        if not suitable_slots:
+            suitable_slots = ["MORNING", "AFTERNOON"]
+
+        csv_cluster = row[col_map["cluster_id"]].strip() if "cluster_id" in col_map and len(row) > col_map["cluster_id"] and row[col_map["cluster_id"]].strip() else ""
+        prov_key = normalize_province_key(province)
+        name_low = normalize_text(name)
+        sub_region: Optional[str] = None
+
+        if csv_cluster:
+            cluster_id = csv_cluster
+        elif prov_key == "an giang":
+            if any(k in name_low for k in ["nam du", "hòn sơn", "an thới", "phú quốc", "hải vương"]):
+                cluster_id = "OUTLIER_KIEN_GIANG_ISLAND"
+            else:
+                cluster_id = "MAINLAND_AN_GIANG"
+        elif prov_key == "quang ninh":
+            if "sơn đoòng" in name_low:
+                cluster_id = "OUTLIER_QUANG_BINH"
+            elif "cô tô" in name_low:
+                cluster_id = "ISLAND_CO_TO"
+                sub_region = "Cô Tô"
+            elif "yên tử" in name_low:
+                cluster_id = "OUTLIER_YEN_TU"
+                sub_region = "Yên Tử"
+            else:
+                cluster_id = "MAINLAND_QUANG_NINH"
+                sub_region = "Hạ Long"
+        elif prov_key == "kien giang":
+            if lng < 104.5 or any(k in name_low for k in ["phú quốc", "bãi sao", "bãi khem", "hòn thơm", "vinwonders", "safari", "bún quậy", "hàm ninh", "dinh cậu", "suối tranh"]):
+                cluster_id = "ISLAND_PHU_QUOC"
+                sub_region = "Phú Quốc"
+            elif "nam du" in name_low:
+                cluster_id = "ISLAND_NAM_DU"
+                sub_region = "Nam Du"
+            elif "hòn sơn" in name_low:
+                cluster_id = "ISLAND_HON_SON"
+                sub_region = "Hòn Sơn"
+            else:
+                cluster_id = "MAINLAND_KIEN_GIANG"
+                sub_region = "Hà Tiên" if "hà tiên" in name_low else "Rạch Giá"
+        elif prov_key == "ba ria vung tau":
+            if lat < 9.2 or "côn đảo" in name_low:
+                cluster_id = "ISLAND_CON_DAO"
+                sub_region = "Côn Đảo"
+            else:
+                cluster_id = "MAINLAND_BRVT"
+                sub_region = "Vũng Tàu"
+        elif prov_key == "quang ngai":
+            if "lý sơn" in name_low or lng > 109.05:
+                cluster_id = "ISLAND_LY_SON"
+                sub_region = "Lý Sơn"
+            else:
+                cluster_id = "MAINLAND_QUANG_NGAI"
+        elif prov_key == "binh thuan":
+            if "phú quý" in name_low or (lat < 10.6 and lng > 108.8):
+                cluster_id = "ISLAND_PHU_QUY"
+                sub_region = "Phú Quý"
+            else:
+                cluster_id = "MAINLAND_BINH_THUAN"
+                if any(k in name_low for k in ["mũi né", "phan thiết"]):
+                    sub_region = "Mũi Né"
+        elif prov_key == "hai phong":
+            if any(k in name_low for k in ["cát bà", "lan hạ"]):
+                cluster_id = "ISLAND_CAT_BA"
+                sub_region = "Cát Bà"
+            else:
+                cluster_id = "MAINLAND_HAI_PHONG"
+        elif prov_key == "quang nam":
+            if "cù lao chàm" in name_low:
+                cluster_id = "ISLAND_CU_LAO_CHAM"
+                sub_region = "Cù Lao Chàm"
+            elif "mỹ sơn" in name_low:
+                cluster_id = "OUTLIER_MY_SON"
+                sub_region = "Mỹ Sơn"
+            else:
+                cluster_id = "MAINLAND_QUANG_NAM"
+                if "hội an" in name_low or (15.84 <= lat <= 15.93 and 108.30 <= lng <= 108.38):
+                    sub_region = "Hội An"
+        elif prov_key == "thua thien hue":
+            if lat < 16.32 or any(k in name_low for k in ["lăng cô", "lập an", "bạch mã", "hải vân", "truồi", "động truồi", "phú lộc"]):
+                cluster_id = "OUTLIER_LANG_CO"
+                sub_region = "Lăng Cô / Phú Lộc"
+            else:
+                cluster_id = "MAINLAND_HUE"
+                sub_region = "Huế"
+        elif prov_key == "da nang":
+            if any(k in name_low for k in ["bà nà", "núi thần tài", "hải vân"]):
+                cluster_id = "OUTLIER_BANA_WEST"
+                sub_region = "Bà Nà"
+            else:
+                cluster_id = "MAINLAND_DA_NANG"
+                sub_region = "Đà Nẵng"
+        elif prov_key == "lam dong":
+            if "bảo lộc" in name_low or lat < 11.65:
+                cluster_id = "OUTLIER_BAO_LOC"
+                sub_region = "Bảo Lộc"
+            else:
+                cluster_id = "MAINLAND_LAM_DONG"
+                sub_region = "Đà Lạt"
+        elif prov_key == "lao cai":
+            cluster_id = "MAINLAND_LAO_CAI"
+            if any(k in name_low for k in ["sa pa", "sapa", "fansipan", "cát cát", "hàm rồng", "mường hoa", "ô quy hồ"]):
+                sub_region = "Sa Pa"
+        elif prov_key == "khanh hoa":
+            cluster_id = "MAINLAND_KHANH_HOA"
+            if "nha trang" in name_low or (12.15 <= lat <= 12.35):
+                sub_region = "Nha Trang"
+        else:
+            cluster_id = f"MAINLAND_{prov_key.upper().replace(' ', '_')}"
+
+        is_major_complex = (
+            p_min >= 500000
+            or any(k in name_low for k in ["bà nà", "vinwonders", "safari", "sun world", "núi thần tài", "suối tiên", "đầm sen"])
+        )
+        is_half_day_heritage = (
+            p_min >= 200000
+            or any(k in name_low for k in ["đại nội", "hoàng thành", "địa đạo củ chi", "tràng an", "tam cốc", "tam chúc", "bái đính", "vịnh hạ long"])
+        )
+        if is_major_complex:
+            min_duration_min = 180
+            avg_duration_min = 210
+            suitable_slots = [s for s in suitable_slots if s in ("MORNING", "AFTERNOON")] or ["MORNING", "AFTERNOON"]
+        elif is_half_day_heritage:
+            min_duration_min = 90
+            avg_duration_min = 150
+        elif is_food:
+            min_duration_min = 45
+            avg_duration_min = 60 if any(k in name_low for k in ["chè", "bánh mì", "cà phê", "cafe"]) else 75
+        else:
+            min_duration_min = 60
+            avg_duration_min = 120 if walking_load == "STRENUOUS" else 60 if walking_load == "LIGHT" else 90
+
+        if "min_duration_min" in col_map and len(row) > col_map["min_duration_min"] and row[col_map["min_duration_min"]].strip():
+            try:
+                min_duration_min = int(float(row[col_map["min_duration_min"]].strip()))
+            except ValueError:
+                pass
+
+        requires_booking = bool(
+            p_min >= 300000
+            or any(k in name_low for k in ["du thuyền", "cáp treo", "vinwonders", "bà nà", "safari", "show"])
+        )
+        if "requires_booking" in col_map and len(row) > col_map["requires_booking"] and row[col_map["requires_booking"]].strip():
+            requires_booking = row[col_map["requires_booking"]].strip().lower() in ("true", "1", "yes")
+
+        csv_stairs = row[col_map["stairs_level"]].strip().upper() if "stairs_level" in col_map and len(row) > col_map["stairs_level"] and row[col_map["stairs_level"]].strip() else ""
+        if csv_stairs:
+            stairs_level = csv_stairs
+        elif walking_load == "STRENUOUS" or any(k in name_low for k in ["hang múa", "ngũ hành sơn", "chùa hương", "lăng khải định", "núi", "đèo"]):
+            stairs_level = "HIGH"
+        elif walking_load == "LIGHT":
+            stairs_level = "LOW"
+        elif auto_classified:
+            stairs_level = "UNKNOWN"
+        else:
+            stairs_level = "MEDIUM"
+
+        verified_idx = None
+        for k in ["verified_at", "last_verified_at", "last_verified"]:
+            if k in col_map:
+                verified_idx = col_map[k]
+                break
+
+        raw_verified = row[verified_idx].strip() if verified_idx is not None and len(row) > verified_idx else ""
+        last_verified_at = None
+        if raw_verified:
+            try:
+                clean_v = raw_verified.replace("Z", "+00:00")
+                dt_v = datetime.fromisoformat(clean_v)
+                last_verified_at = dt_v.isoformat()
+            except Exception:
+                last_verified_at = None
+
+        v_status, d_conf, d_fresh = compute_destination_integrity(
+            latitude=lat,
+            longitude=lng,
+            price_min=p_min,
+            price_max=p_max,
+            opening_hours=opening_hours,
+            photo_url=photo_url,
+            last_verified_at=last_verified_at,
+            data_source=data_source,
+            auto_classified=auto_classified,
+        )
+
+        derived_tags, derived_tag_src = derive_destination_tags(name, category, description, indoor_outdoor, walking_load)
+
+        return Destination(
+            id=dest_id,
+            name=name,
+            province=province,
+            category=category,
+            latitude=lat,
+            longitude=lng,
+            price_min=p_min,
+            price_max=p_max,
+            opening_hours=opening_hours,
+            avg_duration_min=avg_duration_min,
+            walking_load=walking_load,
+            indoor_outdoor=indoor_outdoor,
+            suitable_slots=list(dict.fromkeys(suitable_slots)),
+            description=description,
+            photo_url=photo_url,
+            last_verified_at=last_verified_at,
+            data_source=data_source,
+            auto_classified=auto_classified,
+            classification_evidence=evidence,
+            cluster_id=cluster_id,
+            sub_region=sub_region,
+            best_time=best_time,
+            min_duration_min=min_duration_min,
+            requires_booking=requires_booking,
+            stairs_level=stairs_level,
+            verification_status=v_status,
+            data_confidence=d_conf,
+            data_freshness=d_fresh,
+            tags=derived_tags,
+            tag_source=derived_tag_src,
+        )
+
+    def _fetch_backend_json(self, url: str) -> Optional[Any]:
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={"Accept": "application/json", "Cache-Control": "no-cache"},
+            )
+            with urllib.request.urlopen(req, timeout=5.0) as resp:
+                if resp.status != 200:
+                    return None
+                return json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            return None
+
+    def sync_from_backend(self, province: Optional[str] = None, backend_url: Optional[str] = None) -> bool:
+        """Đồng bộ danh sách điểm đến PUBLISHED mới nhất từ Backend PostgreSQL cho tỉnh thành được yêu cầu."""
+        if os.getenv("DISABLE_BACKEND_SYNC", "0") == "1" or self.dataset_source_type == "FIXTURE_CSV":
+            return False
+
+        base_url = (
+            backend_url
+            or os.getenv("BACKEND_URL")
+            or os.getenv("API_BASE_URL")
+            or "http://127.0.0.1:8080"
+        ).rstrip("/")
+        canonical_prov = self.get_canonical_province_name(province) if province else None
+        prov_param = urllib.parse.quote(canonical_prov) if canonical_prov else ""
+
+        # 1) Try dedicated /planner-sync endpoint first (includes openingHours + description)
+        query = f"?province={prov_param}" if prov_param else ""
+        payload = self._fetch_backend_json(f"{base_url}/api/v1/destinations/planner-sync{query}")
+
+        # 2) Fallback to standard paginated /api/v1/destinations if Backend hasn't been restarted with /planner-sync
+        if not isinstance(payload, list):
+            collected: List[Dict[str, Any]] = []
+            page = 0
+            while True:
+                p_url = f"{base_url}/api/v1/destinations?page={page}&size=100"
+                if prov_param:
+                    p_url += f"&province={prov_param}"
+                page_data = self._fetch_backend_json(p_url)
+                if not isinstance(page_data, dict):
+                    break
+                items = page_data.get("items") or page_data.get("content") or []
+                if not items:
+                    break
+                collected.extend(items)
+                total = int(page_data.get("totalElements") or len(collected))
+                if len(collected) >= total or len(items) < 100 or page >= 25:
+                    break
+                page += 1
+            payload = collected if collected else None
+
+        if not isinstance(payload, list) or not payload:
+            return False
+
+        # Index existing CSV destinations by approximate coordinates to preserve openingHours/description if omitted
+        existing_pool = self.get_by_province(canonical_prov) if canonical_prov else self.destinations
+        synced_objs: List[Destination] = []
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+            lat_val = item.get("latitude")
+            lng_val = item.get("longitude")
+            if lat_val is None or lng_val is None:
+                continue
+            fallback_hours = ""
+            fallback_desc = ""
+            try:
+                lat_f = float(lat_val)
+                lng_f = float(lng_val)
+                for ex in existing_pool:
+                    if abs(ex.latitude - lat_f) < 0.001 and abs(ex.longitude - lng_f) < 0.001:
+                        if ex.opening_hours:
+                            fallback_hours = json.dumps(ex.opening_hours, ensure_ascii=False)
+                        if ex.description:
+                            fallback_desc = ex.description
+                        break
+            except Exception:
+                pass
+
+            row = [
+                item.get("name") or "",
+                item.get("province") or (canonical_prov or ""),
+                item.get("category") or "Tham quan & Văn hóa",
+                lat_val,
+                lng_val,
+                item.get("priceMin") if item.get("priceMin") is not None else 0,
+                item.get("priceMax") if item.get("priceMax") is not None else 0,
+                item.get("openingHours") or fallback_hours,
+                "",
+                "",
+                item.get("description") or fallback_desc,
+                item.get("imageUrl") or "",
+                item.get("id") or "",
+            ]
+            dest_obj = self._parse_destination_row(row, {}, data_source="BACKEND_POSTGRES")
+            if dest_obj is not None:
+                synced_objs.append(dest_obj)
+
+        if not synced_objs:
+            return False
+
+        if canonical_prov:
+            target_key = normalize_province_key(canonical_prov)
+            kept = [
+                d
+                for d in self.destinations
+                if normalize_province_key(d.province) != target_key
+            ]
+            self.destinations = kept + synced_objs
+        else:
+            self.destinations = synced_objs
+
+        self._rebuild_indices()
+        print(f"[DataLoader] Synced {len(synced_objs)} destinations for '{canonical_prov or 'ALL'}' from backend")
+        return True
 
         print(f"[DataLoader] Successfully loaded and structured {len(self.destinations)} destinations across {len(self._by_canonical)} provinces.")
 
@@ -803,6 +1030,18 @@ class DestinationDataLoader:
             elif prov_key == "ba ria vung tau" and lat < 9.2:
                 cluster_id = "ISLAND_CON_DAO"
 
+            v_status, d_conf, d_fresh = compute_destination_integrity(
+                latitude=lat,
+                longitude=lng,
+                price_min=p_min,
+                price_max=p_max,
+                opening_hours=oh,
+                photo_url=str(r["photo_url"] or ""),
+                last_verified_at=str(r["verified_at"] or ""),
+                data_source="OPENSTREETMAP_REAL",
+                auto_classified=True,
+            )
+
             dest_obj = Destination(
                 id=osm_id,
                 name=name,
@@ -820,7 +1059,7 @@ class DestinationDataLoader:
                 description=str(r["description"] or f"Địa điểm thực tế từ OpenStreetMap tại {prov}."),
                 photo_url=str(r["photo_url"] or ""),
                 local_tip="",
-                last_verified_at=str(r["verified_at"] or "2026-11-01T00:00:00+00:00"),
+                last_verified_at=str(r["verified_at"] or "") or None,
                 data_source="OPENSTREETMAP_REAL",
                 auto_classified=True,
                 classification_evidence=["osm_real: verified OpenStreetMap POI"],
@@ -829,7 +1068,12 @@ class DestinationDataLoader:
                 best_time="NOON" if "NOON" in slots else "ANY",
                 min_duration_min=45,
                 requires_booking=False,
-                stairs_level="LOW"
+                stairs_level="LOW",
+                verification_status=v_status,
+                data_confidence=d_conf,
+                data_freshness=d_fresh,
+                tags=derive_destination_tags(name, cat, str(r["description"] or ""), in_out, w_load)[0],
+                tag_source=derive_destination_tags(name, cat, str(r["description"] or ""), in_out, w_load)[1],
             )
             loaded.append(dest_obj)
             existing_ids.add(osm_id)
@@ -933,18 +1177,38 @@ class DestinationDataLoader:
         snack_price_abnormal: List[Dict[str, Any]] = []
         auto_classified_count = sum(1 for d in self.destinations if getattr(d, "auto_classified", False))
 
-        # Check duplicate names within same province
+        # Check duplicate & near-duplicate names within same province
         seen_names_by_prov: Dict[str, set] = {}
+        seen_ascii_by_prov: Dict[str, str] = {}
         duplicate_names: List[Dict[str, str]] = []
+        near_duplicate_names: List[Dict[str, str]] = []
+        verification_breakdown: Dict[str, int] = {"VERIFIED": 0, "ESTIMATED": 0, "UNVERIFIED": 0}
+        conf_sum = 0.0
 
         for d in self.destinations:
+            v_st = getattr(d, "verification_status", "UNVERIFIED")
+            verification_breakdown[v_st] = verification_breakdown.get(v_st, 0) + 1
+            conf_sum += float(getattr(d, "data_confidence", 0.5) or 0.5)
+
             prov = d.province
             norm_n = normalize_text(d.name)
+            ascii_n = self._strip_accents_key(d.name)
             if prov not in seen_names_by_prov:
                 seen_names_by_prov[prov] = set()
             if norm_n in seen_names_by_prov[prov]:
                 duplicate_names.append({"id": d.id, "name": d.name, "province": prov})
             else:
+                seen_names_by_prov[prov].add(norm_n)
+                ascii_key = f"{prov}::{ascii_n}"
+                if ascii_n and ascii_key in seen_ascii_by_prov:
+                    near_duplicate_names.append({
+                        "id": d.id,
+                        "name": d.name,
+                        "province": prov,
+                        "matches_id": seen_ascii_by_prov[ascii_key],
+                    })
+                elif ascii_n:
+                    seen_ascii_by_prov[ascii_key] = d.id
                 seen_names_by_prov[prov].add(norm_n)
 
             # Check missing opening hours
@@ -1028,6 +1292,9 @@ class DestinationDataLoader:
             "price_min_gt_price_max": price_min_gt_max,
             "coordinates_out_of_vietnam": coords_out_of_vn,
             "duplicate_names": duplicate_names,
+            "near_duplicate_names": near_duplicate_names,
+            "verification_breakdown": verification_breakdown,
+            "avg_data_confidence": round(conf_sum / max(1, total), 3),
             "auto_classified_count": auto_classified_count,
             "snack_price_abnormal": snack_price_abnormal,
             "anomalies_count": len(all_anomalies),
@@ -1035,7 +1302,9 @@ class DestinationDataLoader:
             "generated_at": datetime.now(timezone.utc).isoformat()
         }
 
-        # Write to data_quality_report.json
+        # Write to data_quality_report.json (skip fixture test runs to avoid overwriting real audit data)
+        if self.dataset_source_type == "FIXTURE_CSV":
+            return report
         base_dir = os.path.dirname(__file__)
         report_path = os.path.join(base_dir, "data_quality_report.json")
         try:

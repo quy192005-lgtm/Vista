@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter, usePathname } from 'next/navigation';
+import { ArrowUpRight, Check, Inbox, Plane } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
 import styles from './Navbar.module.css';
 
@@ -705,7 +706,7 @@ export function Navbar({
                     <div className={styles.notificationTitleGroup}>
                       <span className={styles.notificationHeaderTitle}>Lời mời chuyến đi</span>
                       {incomingInvitations.length > 0 && (
-                        <span className={styles.notificationPill}>{incomingInvitations.length} mới</span>
+                        <span className={styles.notificationPill}>{incomingInvitations.length}</span>
                       )}
                     </div>
                   </div>
@@ -713,70 +714,63 @@ export function Navbar({
                   <div className={styles.notificationList}>
                     {incomingInvitations.length === 0 ? (
                       <div className={styles.notificationEmpty}>
-                        <div className={styles.notificationEmptyIcon}>🏝️</div>
-                        <div className={styles.notificationEmptyText}>Không có lời mời nào đang chờ</div>
-                        <div className={styles.notificationEmptySub}>Khi bạn bè mời bạn vào chuyến đi, thông báo sẽ xuất hiện tại đây</div>
+                        <div className={styles.notificationEmptyIcon}>
+                          <Inbox size={24} strokeWidth={1.75} />
+                        </div>
+                        <div className={styles.notificationEmptyText}>Chưa có lời mời mới</div>
                       </div>
                     ) : (
-                      incomingInvitations.map((inv) => (
-                        <div key={inv.id} className={styles.notificationItem}>
-                          <div className={styles.notificationItemHeader}>
-                            <div className={styles.notificationTripIcon}>✈️</div>
-                            <div className={styles.notificationTripInfo}>
-                              <div className={styles.notificationTripTitle}>
-                                {inv.tripTitle || 'Khám phá chuyến đi Vista'}
+                      incomingInvitations.map((inv) => {
+                        const inviter = inv.inviterName || inv.inviterEmail || 'Trưởng nhóm';
+                        const destLabel = (inv.destinationSummary || inv.destination || 'Việt Nam').replace(/,?\s*Việt Nam$/i, '');
+                        return (
+                          <div key={inv.id} className={styles.notificationItem}>
+                            <div className={styles.notificationItemHeader}>
+                              <div className={styles.notificationTripIcon}>
+                                <Plane size={16} strokeWidth={2} />
                               </div>
-                              <div className={styles.notificationInviter}>
-                                Người mời: <strong style={{ color: '#0284C7' }}>{inv.inviterName || inv.inviterEmail || 'Trưởng nhóm'}</strong>
-                              </div>
-                              <div className={styles.notificationMeta}>
-                                <span>📍 {inv.destinationSummary || inv.destination || 'Việt Nam'}</span>
-                                <span>•</span>
-                                <span>
-                                  ⏳ {formatInviteExpiry(inv.expiresAt)}
-                                </span>
+                              <div className={styles.notificationTripInfo}>
+                                <div className={styles.notificationTripTitle}>
+                                  {inv.tripTitle || 'Chuyến đi VISTA'}
+                                </div>
+                                <div className={styles.notificationInviter}>
+                                  <strong>{inviter}</strong> · {destLabel} · {formatInviteExpiry(inv.expiresAt)}
+                                </div>
                               </div>
                             </div>
-                          </div>
 
-                          <div className={styles.notificationActions}>
-                            <button
-                              type="button"
-                              className={styles.btnAcceptInvite}
-                              disabled={isProcessingAction === inv.id}
-                              onClick={() => handleAcceptInvite(inv)}
-                            >
-                              <span>{isProcessingAction === inv.id ? 'Đang vào nhóm...' : '✓ Chấp nhận'}</span>
-                            </button>
-                            <button
-                              type="button"
-                              className={styles.btnDeclineInvite}
-                              disabled={isProcessingAction === inv.id}
-                              onClick={() => handleDeclineInvite(inv)}
-                            >
-                              Từ chối
-                            </button>
-                            <Link
-                              href={inv.token ? `/invitations/${inv.token}` : `/invitations/invite-${inv.id}`}
-                              onClick={() => setNotificationsOpen(false)}
-                              style={{
-                                fontSize: '11.5px',
-                                color: '#0284C7',
-                                fontWeight: 700,
-                                textDecoration: 'none',
-                                padding: '6px 8px',
-                              }}
-                            >
-                              Chi tiết ↗
-                            </Link>
+                            <div className={styles.notificationActions}>
+                              <button
+                                type="button"
+                                className={styles.btnAcceptInvite}
+                                disabled={isProcessingAction === inv.id}
+                                onClick={() => handleAcceptInvite(inv)}
+                              >
+                                <Check size={14} strokeWidth={2.5} />
+                                <span>{isProcessingAction === inv.id ? 'Đang xử lý...' : 'Chấp nhận'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className={styles.btnDeclineInvite}
+                                disabled={isProcessingAction === inv.id}
+                                onClick={() => handleDeclineInvite(inv)}
+                              >
+                                Từ chối
+                              </button>
+                              <Link
+                                href={inv.token ? `/invitations/${inv.token}` : `/invitations/invite-${inv.id}`}
+                                onClick={() => setNotificationsOpen(false)}
+                                className={styles.btnInviteDetail}
+                                title="Xem chi tiết lời mời"
+                              >
+                                <span>Xem</span>
+                                <ArrowUpRight size={13} strokeWidth={2.25} />
+                              </Link>
+                            </div>
                           </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
-                  </div>
-
-                  <div className={styles.notificationFooter}>
-                    Tự động đồng bộ thời gian thực qua hệ thống VISTA
                   </div>
                 </div>
               )}

@@ -36,6 +36,9 @@ try:
         is_must_visit: bool = False
         is_synthetic: bool = False
         rain_backup_suggestion: Optional[Dict[str, Any]] = None
+        photo_url: Optional[str] = ""
+        latitude: Optional[float] = None
+        longitude: Optional[float] = None
 except ImportError:
     from dataclasses import dataclass, field
 
@@ -74,3 +77,6 @@ except ImportError:
         is_must_visit: bool = False
         is_synthetic: bool = False
         rain_backup_suggestion: Optional[Dict[str, Any]] = None
+        photo_url: Optional[str] = ""
+        latitude: Optional[float] = None
+        longitude: Optional[float] = None

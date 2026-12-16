@@ -102,74 +102,24 @@ def recommend_places(req: RecommendRequest):
 
 @app.post("/api/v1/plan")
 async def plan_trip(request: Request):
-    from api.contract import (
-        parse_plan_request,
-        serialize_plan,
-        ProvinceNotSupportedError,
-        InvalidBudgetTierError,
-        InvalidInputError,
-        InsufficientDestinationsError,
-        PlanVerificationError
-    )
-    from engine.planner import VistaMasterPlanner
-
+    from api.handlers import handle_plan_request
     try:
         body = await request.json()
     except Exception:
         body = {}
-
-    req_id = str(uuid.uuid4())
-    try:
-        hdr_inspect = request.headers.get("X-Admin-Inspect", "")
-        is_admin = str(hdr_inspect).strip().lower() in ("true", "1", config.ADMIN_INSPECT_TOKEN.lower()) or bool(body.get("include_internal_diagnostics"))
-        constraints = parse_plan_request(body)
-        constraints.include_internal_diagnostics = is_admin
-        plan_obj = VistaMasterPlanner.generate_plan(constraints)
-        return JSONResponse(status_code=200, content=serialize_plan(plan_obj, request_id=req_id, include_internal_diagnostics=is_admin))
-    except ProvinceNotSupportedError as pe:
-        return JSONResponse(
-            status_code=422,
-            content={"code": "PROVINCE_NOT_SUPPORTED", "message": str(pe), "request_id": req_id}
-        )
-    except InvalidBudgetTierError as be:
-        return JSONResponse(
-            status_code=422,
-            content={"code": "INVALID_BUDGET_TIER", "message": str(be), "request_id": req_id}
-        )
-    except InvalidInputError as ie:
-        return JSONResponse(
-            status_code=422,
-            content={"code": "INVALID_INPUT", "message": str(ie), "field": ie.field, "request_id": req_id}
-        )
-    except InsufficientDestinationsError as ide:
-        return JSONResponse(
-            status_code=422,
-            content={"code": "INSUFFICIENT_DESTINATIONS", "message": str(ide), "request_id": req_id}
-        )
-    except PlanVerificationError as ve:
-        return JSONResponse(
-            status_code=500,
-            content={"code": "PLAN_VERIFICATION_FAILED", "message": str(ve), "errors": ve.errors, "request_id": req_id}
-        )
-    except Exception as e:
-        logger.exception(f"Unhandled server error in plan_trip (request_id={req_id}): {e}")
-        return JSONResponse(
-            status_code=500,
-            content={
-                "code": "INTERNAL_SERVER_ERROR",
-                "message": "Đã xảy ra lỗi nội bộ máy chủ, vui lòng thử lại sau.",
-                "request_id": req_id
-            }
-        )
+    status_code, payload = handle_plan_request(body, request.headers.get("X-Admin-Inspect", ""))
+    return JSONResponse(status_code=status_code, content=payload)
 
 class ParseIntentRequest(BaseModel):
     prompt: str = Field(..., description="Câu yêu cầu tự do của du khách bằng tiếng Việt")
+    session_id: Optional[str] = None
+    current_plan: Optional[Dict[str, Any]] = None
 
 @app.post("/api/v1/parse-intent")
 async def parse_user_intent(req: ParseIntentRequest):
-    from intent.intent_parser import IntentParserEngine
-    parsed = IntentParserEngine.parse_intent(req.prompt)
-    return JSONResponse(status_code=200, content=parsed)
+    from api.handlers import handle_parse_intent_request
+    status_code, payload = handle_parse_intent_request(req.model_dump())
+    return JSONResponse(status_code=status_code, content=payload)
 
 class ReplanRequest(BaseModel):
     plan: Dict[str, Any] = Field(..., description="Dữ liệu lịch trình hiện tại")
@@ -178,12 +128,8 @@ class ReplanRequest(BaseModel):
 
 @app.post("/api/v1/replan")
 async def replan_trip(req: ReplanRequest):
-    from engine.replanner import VistaReplannerEngine
-    updated_plan = VistaReplannerEngine.replan_itinerary(
-        current_plan_data=req.plan,
-        instruction=req.instruction,
-        constraints_data=req.constraints
-    )
-    return JSONResponse(status_code=200, content=updated_plan)
+    from api.handlers import handle_replan_request
+    status_code, payload = handle_replan_request(req.model_dump())
+    return JSONResponse(status_code=status_code, content=payload)
 
 

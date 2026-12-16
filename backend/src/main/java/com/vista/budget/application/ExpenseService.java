@@ -126,6 +126,9 @@ public class ExpenseService {
             payerId,
             category,
             occurredAt);
+    if (request.receiptUrl() != null && !request.receiptUrl().isBlank()) {
+      expense.setReceiptUrl(request.receiptUrl().trim());
+    }
 
     // 2. Tính toán phân chia chi phí
     String splitType = request.splitType() != null ? request.splitType() : "EQUAL";
@@ -558,7 +561,8 @@ public class ExpenseService {
         entity.getStatus(),
         entity.getCreatedAt(),
         splitResponses,
-        entity.getVersion());
+        entity.getVersion(),
+        entity.getReceiptUrl());
   }
 
   @Transactional(readOnly = true)

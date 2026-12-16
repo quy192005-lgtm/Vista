@@ -573,7 +573,8 @@ export default function DestinationsAdminPage() {
         }
       }
 
-      const finalImageUrls = [...existingImageUrls, ...uploadedCloudUrls];
+      // Put newly uploaded cloud images first so they immediately become the primary thumbnail when editing
+      const finalImageUrls = [...uploadedCloudUrls, ...existingImageUrls];
       const primaryImageUrl = finalImageUrls.length > 0 ? finalImageUrls[0] : null;
 
       setSubmitStep(

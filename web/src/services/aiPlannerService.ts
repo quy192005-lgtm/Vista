@@ -25,6 +25,7 @@ export interface AiItinerarySuggestionRequest {
   enableLlmNarration?: boolean;
   rejectedDestinationIds?: string[];
   rejectedSubtypes?: string[];
+  sessionId?: string;
   includeInternalDiagnostics?: boolean;
 }
 

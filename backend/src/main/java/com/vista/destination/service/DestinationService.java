@@ -545,6 +545,44 @@ public class DestinationService implements DestinationQueryService {
         items, pageResult.getNumber(), pageResult.getSize(), pageResult.getTotalElements());
   }
 
+  public List<Map<String, Object>> getPlannerSyncDestinations(String province) {
+    Specification<Destination> spec = createSearchSpec(null, province, null, null);
+    List<Destination> destinations =
+        destinationRepository.findAll(spec, Sort.by(Sort.Direction.ASC, "name"));
+    List<Map<String, Object>> result = new ArrayList<>(destinations.size());
+    for (Destination dest : destinations) {
+      if (dest.getLatitude() == null || dest.getLongitude() == null) {
+        continue;
+      }
+      String imageUrl = "";
+      if (dest.getImages() != null && !dest.getImages().isEmpty()) {
+        imageUrl =
+            dest.getImages().stream()
+                .sorted(
+                    Comparator.comparingInt(
+                        img -> img.getSortOrder() != null ? img.getSortOrder() : 0))
+                .map(DestinationImage::getStoragePath)
+                .filter(p -> p != null && !p.isBlank())
+                .findFirst()
+                .orElse("");
+      }
+      Map<String, Object> item = new LinkedHashMap<>();
+      item.put("id", dest.getId() != null ? dest.getId().toString() : "");
+      item.put("name", dest.getName() != null ? dest.getName() : "");
+      item.put("province", dest.getProvince() != null ? dest.getProvince().getName() : "");
+      item.put("category", dest.getCategory() != null ? dest.getCategory().getName() : "");
+      item.put("latitude", dest.getLatitude().doubleValue());
+      item.put("longitude", dest.getLongitude().doubleValue());
+      item.put("priceMin", dest.getPriceMin() != null ? dest.getPriceMin().intValue() : 0);
+      item.put("priceMax", dest.getPriceMax() != null ? dest.getPriceMax().intValue() : 0);
+      item.put("openingHours", dest.getOpeningHours() != null ? dest.getOpeningHours() : "");
+      item.put("description", dest.getDescription() != null ? dest.getDescription() : "");
+      item.put("imageUrl", imageUrl);
+      result.add(item);
+    }
+    return result;
+  }
+
   public DestinationPageDto searchPublished(
       String keyword,
       String province,

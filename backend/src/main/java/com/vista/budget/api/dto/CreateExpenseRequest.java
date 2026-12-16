@@ -20,4 +20,29 @@ public record CreateExpenseRequest(
     Instant occurredAt,
     String splitType,
     List<UUID> participantIds,
-    Map<UUID, BigDecimal> exactShares) {}
+    Map<UUID, BigDecimal> exactShares,
+    @Size(max = 2000) String receiptUrl) {
+
+  public CreateExpenseRequest(
+      String title,
+      BigDecimal amount,
+      String currency,
+      UUID paidBy,
+      ExpenseCategory category,
+      Instant occurredAt,
+      String splitType,
+      List<UUID> participantIds,
+      Map<UUID, BigDecimal> exactShares) {
+    this(
+        title,
+        amount,
+        currency,
+        paidBy,
+        category,
+        occurredAt,
+        splitType,
+        participantIds,
+        exactShares,
+        null);
+  }
+}

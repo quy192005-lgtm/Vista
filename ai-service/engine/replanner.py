@@ -353,7 +353,7 @@ class VistaReplannerEngine:
             # Extract preferred theme/keyword if mentioned
             preferred_kw = None
             for pkw in [
-                "bảo tàng", "museum", "lăng tẩm", "lăng", "cà phê", "cafe", "coffee", "công viên", "hồ", "chùa", "đền", "di tích",
+                "bảo tàng", "museum", "lăng tẩm", "lăng", "cà phê", "café", "cafe", "càfe", "coffee", "roastery", "tiệm trà", "công viên", "hồ", "chùa", "đền", "di tích",
                 "văn hóa", "chợ", "chợ đêm", "ẩm thực", "đặc sản", "quán ăn", "nhà hàng", "hải sản", "bún chả",
                 "phở", "check-in", "ngắm cảnh", "hoàng hôn", "bãi biển", "biển", "núi", "đồi"
             ]:
@@ -441,6 +441,20 @@ class VistaReplannerEngine:
             plan["conflicts"] = []
             after_activities = target_day.get("activities", [])
             plan["replan_diff"] = cls._compute_replan_diff(before_activities, after_activities, changes_summary, [])
+            try:
+                from engine.feedback import feedback_tracker
+                diff_obj = plan["replan_diff"] or {}
+                sess_id = c_data.get("session_id")
+                for rep_item in diff_obj.get("replaced") or []:
+                    old_id = rep_item.get("old_destination_id") or rep_item.get("destination_id")
+                    if old_id:
+                        feedback_tracker.record_rejection(old_id, province=canonical_prov, reason="USER_REPLACED", session_id=sess_id)
+                for drop_item in diff_obj.get("dropped") or []:
+                    drop_id = drop_item.get("destination_id")
+                    if drop_id:
+                        feedback_tracker.record_rejection(drop_id, province=canonical_prov, reason="USER_DROPPED", session_id=sess_id)
+            except Exception:
+                pass
 
             # Recalculate Day Subtotal and Overall Plan Budget
             people_count = plan.get("people_count", 2)
@@ -1042,7 +1056,7 @@ class VistaReplannerEngine:
         # Candidate matching & relevance ranking
         kw = (preferred_keyword or "").lower().strip()
         is_museum_culture = any(k in kw for k in ["bảo tàng", "museum", "di tích", "lịch sử", "văn hóa", "chùa", "đền", "triển lãm"])
-        is_cafe = any(k in kw for k in ["cà phê", "cafe", "coffee", "trà", "chill", "rooftop"])
+        is_cafe = any(k in kw for k in ["cà phê", "café", "cafe", "càfe", "coffee", "roastery", "tiệm trà", "trà", "chill", "rooftop"])
         is_food = any(k in kw for k in ["ẩm thực", "quán ăn", "ăn uống", "đặc sản", "hải sản", "bún", "phở", "cơm"])
         is_nature_park = any(k in kw for k in ["hồ", "công viên", "vườn hoa", "núi", "sinh thái", "ngắm cảnh"])
 
@@ -1089,7 +1103,7 @@ class VistaReplannerEngine:
                 if any(bad in d_cat for bad in ["ẩm thực", "quán ăn", "nhà hàng", "cà phê", "cafe", "bar", "pub"]):
                     continue
             elif is_cafe:
-                if not any(good in d_cat or good in d_name for good in ["cà phê", "cafe", "coffee", "trà", "giải khát"]):
+                if not any(good in d_cat or good in d_name or good in d_desc for good in ["cà phê", "café", "cafe", "càfe", "coffee", "roastery", "tiệm trà", "trà", "giải khát"]):
                     continue
             elif is_food:
                 if not (is_food_destination(d) or any(good in d_cat or good in d_name for good in ["ẩm thực", "quán ăn", "nhà hàng", "đặc sản"])):

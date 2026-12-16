@@ -73,6 +73,20 @@ public class DestinationController {
     return ResponseEntity.noContent().build();
   }
 
+  @GetMapping("/planner-sync")
+  @Operation(
+      summary = "Đồng bộ danh sách điểm đến PUBLISHED cho AI Planner",
+      description = "Trả về dữ liệu điểm đến mới nhất từ PostgreSQL theo tỉnh thành cho AI Planner")
+  public ResponseEntity<List<java.util.Map<String, Object>>> getPlannerSyncDestinations(
+      @RequestParam(required = false) String province,
+      @RequestParam(required = false) String city) {
+    String effectiveProvince =
+        (province != null && !province.isBlank())
+            ? province.trim()
+            : (city != null && !city.isBlank() ? city.trim() : null);
+    return ResponseEntity.ok(destinationService.getPlannerSyncDestinations(effectiveProvince));
+  }
+
   @GetMapping
   @Operation(
       summary = "Tìm kiếm và lọc danh sách điểm đến published (FR-DEST-02, 03)",

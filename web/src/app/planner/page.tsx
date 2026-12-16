@@ -28,6 +28,11 @@ import {
   mergeTripItinerary,
   type MergeItineraryDay,
 } from '@/services/itineraryService';
+import {
+  buildMergeItineraryDays,
+  buildTripDetailCacheDays,
+  computeTripDateRange,
+} from '@/utils/plannerToTripMapper';
 import { calculateIntercityTransit } from '@/lib/intercityTransit';
 import { fetchLiveWeatherByCoords, type RealtimeWeather } from '@/services/weatherService';
 import styles from './planner.module.css';
@@ -70,6 +75,18 @@ import {
   Footprints,
   SlidersHorizontal,
   Users,
+  TrendingUp,
+  Flame,
+  Plane,
+  Building2,
+  BarChart3,
+  CheckCircle2,
+  PlusCircle,
+  Info,
+  X,
+  Send,
+  RefreshCw,
+  Lightbulb,
 } from 'lucide-react';
 import { PlannerSetupView, type CuratedTemplateItem } from './components/PlannerSetupView';
 import {
@@ -1104,9 +1121,45 @@ function getDestinationTagline(dest: string): string {
 
 export default function PlannerPage() {
   const router = useRouter();
+  const [plannerSessionId, setPlannerSessionId] = useState<string>(() => {
+    const genId = () =>
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `vista-plan-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    if (typeof window !== 'undefined') {
+      try {
+        const existing = window.sessionStorage.getItem('vista_planner_session_id');
+        if (existing && existing.trim().length >= 8) return existing;
+        const created = genId();
+        window.sessionStorage.setItem('vista_planner_session_id', created);
+        return created;
+      } catch {
+        return genId();
+      }
+    }
+    return genId();
+  });
+  const resetPlannerSession = () => {
+    const nextId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `vista-plan-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    setPlannerSessionId(nextId);
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem('vista_planner_session_id', nextId);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    return nextId;
+  };
 
   // Workflow View states
   const [activeView, setActiveView] = useState<'timeline' | 'map'>('timeline');
+  const [showUnverifiedHoursDetails, setShowUnverifiedHoursDetails] = useState<boolean>(false);
+  const [isMapPanelCollapsed, setIsMapPanelCollapsed] = useState<boolean>(false);
+  const [expandedActivityId, setExpandedActivityId] = useState<string | null>(null);
   const [activeMainTab, setActiveMainTab] = useState<'timeline' | 'map' | 'budget' | 'checklist'>('timeline');
   const [checkedListItems, setCheckedListItems] = useState<Record<string, boolean>>({
     chk1: true,
@@ -1150,7 +1203,54 @@ export default function PlannerPage() {
 
   // Preference Form Inputs
   const [destination, setDestination] = useState<string>('Hà Nội');
+  const [liveProvincePlaces, setLiveProvincePlaces] = useState<RealPlace[] | null>(null);
   const [originProvince, setOriginProvince] = useState<string>('TP. Hồ Chí Minh');
+
+  useEffect(() => {
+    let cancelled = false;
+    const prov = (destination || '').trim();
+    if (!prov) {
+      setLiveProvincePlaces(null);
+      return;
+    }
+    const fetchLivePlaces = async () => {
+      try {
+        const collected: RealPlace[] = [];
+        for (let page = 0; page < 3; page++) {
+          const data: any = await apiRequest(
+            `/destinations?province=${encodeURIComponent(prov)}&page=${page}&size=100`
+          );
+          const items = Array.isArray(data?.items) ? data.items : Array.isArray(data?.content) ? data.content : [];
+          for (const item of items) {
+            if (!item?.name || item.latitude == null || item.longitude == null) continue;
+            collected.push({
+              name: String(item.name),
+              province: String(item.province || prov),
+              category: String(item.category || 'Tham quan & Văn hóa'),
+              latitude: Number(item.latitude),
+              longitude: Number(item.longitude),
+              priceMin: Number(item.priceMin || 0),
+              priceMax: Number(item.priceMax || 0),
+              openingHours: String(item.openingHours || ''),
+              image: String(item.imageUrl || ''),
+              description: String(item.description || `${item.name} tại ${item.province || prov}.`),
+            });
+          }
+          const total = Number(data?.totalElements || collected.length);
+          if (items.length < 100 || collected.length >= total) break;
+        }
+        if (!cancelled) {
+          setLiveProvincePlaces(collected.length > 0 ? collected : null);
+        }
+      } catch {
+        if (!cancelled) setLiveProvincePlaces(null);
+      }
+    };
+    fetchLivePlaces();
+    return () => {
+      cancelled = true;
+    };
+  }, [destination]);
   const [intercityTransport, setIntercityTransport] = useState<string>('flight');
   const [planWarnings, setPlanWarnings] = useState<string[]>([]);
 
@@ -1385,6 +1485,13 @@ export default function PlannerPage() {
     warnings?: string[];
   } | null>(null);
   const [showCreateTripModal, setShowCreateTripModal] = useState<boolean>(false);
+  const [createdTripSuccessInfo, setCreatedTripSuccessInfo] = useState<{
+    id: string;
+    title: string;
+    destination: string;
+    days: number;
+    activitiesCount: number;
+  } | null>(null);
   const [showSavedDrawer, setShowSavedDrawer] = useState<boolean>(false);
   const [replaceTargetActivityId, setReplaceTargetActivityId] = useState<string | null>(null);
   const [replaceSearchQuery, setReplaceSearchQuery] = useState<string>('');
@@ -3084,19 +3191,45 @@ export default function PlannerPage() {
 
   // Helper: compute road distance (km) between two activities
   const computeLegDistanceKm = (a: Activity, b: Activity): number => {
-    if (a.latitude && a.longitude && b.latitude && b.longitude) {
+    const resolveCoords = (act: Activity): { lat: number; lng: number } | null => {
+      if (typeof act.latitude === 'number' && typeof act.longitude === 'number' && act.latitude !== 0 && act.longitude !== 0) {
+        return { lat: act.latitude, lng: act.longitude };
+      }
+      const q = (act.title || '').toLowerCase().trim();
+      if (!q) return null;
+      const match =
+        provinceRealPlaces.find((p) => {
+          const pn = p.name.toLowerCase().trim();
+          return pn === q || pn.includes(q) || q.includes(pn);
+        }) ||
+        REAL_VIETNAM_PLACES.find((p) => {
+          const pn = p.name.toLowerCase().trim();
+          return pn === q || pn.includes(q) || q.includes(pn);
+        });
+      if (match && typeof match.latitude === 'number' && typeof match.longitude === 'number') {
+        return { lat: match.latitude, lng: match.longitude };
+      }
+      return null;
+    };
+
+    const ca = resolveCoords(a);
+    const cb = resolveCoords(b);
+    if (ca && cb) {
       const R = 6371;
-      const dLat = ((b.latitude - a.latitude) * Math.PI) / 180;
-      const dLon = ((b.longitude - a.longitude) * Math.PI) / 180;
+      const dLat = ((cb.lat - ca.lat) * Math.PI) / 180;
+      const dLon = ((cb.lng - ca.lng) * Math.PI) / 180;
       const hav =
         Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos((a.latitude * Math.PI) / 180) *
-          Math.cos((b.latitude * Math.PI) / 180) *
+        Math.cos((ca.lat * Math.PI) / 180) *
+          Math.cos((cb.lat * Math.PI) / 180) *
           Math.sin(dLon / 2) *
           Math.sin(dLon / 2);
       const c = 2 * Math.atan2(Math.sqrt(hav), Math.sqrt(1 - hav));
       const roadKm = R * c * 1.35;
       return Math.max(0.4, Math.round(roadKm * 10) / 10);
+    }
+    if (typeof b.travelDistanceKm === 'number' && b.travelDistanceKm > 0) {
+      return Math.max(0.4, Math.round(b.travelDistanceKm * 10) / 10);
     }
     return 1.8;
   };
@@ -3166,6 +3299,7 @@ export default function PlannerPage() {
               departure_time: detectedDepartureTime,
               ...(actionPayload || {}),
             },
+            sessionId: plannerSessionId,
             includeInternalDiagnostics: adminInspectMode,
           }),
         }),
@@ -3318,11 +3452,11 @@ export default function PlannerPage() {
 
     if (act.dataConfidence === 'UNVERIFIED_HOURS') {
       return {
-        text: `Dự kiến ghé ${startTime}–${endTime} (Giờ mở cửa cần kiểm tra trước)`,
-        color: '#B45309',
-        bg: '#FFFBEB',
-        border: '#FDE68A',
-        dot: '#F59E0B',
+        text: `${startTime}–${endTime} · Chưa xác minh`,
+        color: '#475569',
+        bg: '#F8FAFC',
+        border: '#E2E8F0',
+        dot: '#94A3B8',
       };
     }
 
@@ -3340,7 +3474,7 @@ export default function PlannerPage() {
   };
 
   const totalDayDistanceKm = useMemo(() => {
-    if (!currentDayPlan || !currentDayPlan.activities || currentDayPlan.activities.length <= 1) return '2,5';
+    if (!currentDayPlan || !currentDayPlan.activities || currentDayPlan.activities.length <= 1) return '0';
     let total = 0;
     for (let i = 1; i < currentDayPlan.activities.length; i++) {
       total += computeLegDistanceKm(currentDayPlan.activities[i - 1], currentDayPlan.activities[i]);
@@ -3595,7 +3729,10 @@ export default function PlannerPage() {
 
   // Dynamic Replacement Spots tailored to active destination, slot context, elderly persona, and excluding already-used places
   const replacementPlaces: ReplacementPlace[] = useMemo(() => {
-    const allRealPlaces = getRealPlacesByProvince(destination);
+    const allRealPlaces =
+      liveProvincePlaces && liveProvincePlaces.length > 0
+        ? liveProvincePlaces
+        : getRealPlacesByProvince(destination);
 
     // 1. Tập hợp các địa điểm đã có mặt trong lịch trình hiện tại để KHÔNG bao giờ gợi ý trùng
     const usedTitles = new Set<string>();
@@ -3852,6 +3989,7 @@ export default function PlannerPage() {
       }
       const travelMode = detectedTravelMode || 'DRIVING';
 
+      const activeSessionId = hasPlanGenerated ? resetPlannerSession() : plannerSessionId;
       const [data] = await Promise.all([
         requestAiItinerary({
           destinationProvince: destination,
@@ -3875,6 +4013,7 @@ export default function PlannerPage() {
           enableLlmRerank: true,
           enableLlmNarration: true,
           rejectedDestinationIds: rejectedDestinationIds.length > 0 ? rejectedDestinationIds : undefined,
+          sessionId: activeSessionId,
           includeInternalDiagnostics: hasAdminInspectPermission && adminInspectMode,
         }, linkedTripId),
         new Promise((resolve) => setTimeout(resolve, 1250)),
@@ -4058,21 +4197,25 @@ export default function PlannerPage() {
               }
             }
 
-            const preferredPhoto =
-              (act.photoUrl as string) ||
-              (act.photo_url as string) ||
-              (act.image_url as string) ||
-              (act.image as string) ||
-              matchedPlace?.image;
-            const photoUrl = pickAuthenticPlacePhoto(
-              preferredPhoto,
-              realPlaces,
-              matchedPlace || placeTitle,
-              undefined,
-              tripUsedPhotos
-            );
-            const actLat = typeof act.latitude === 'number' ? act.latitude : (matchedPlace?.latitude || latOffset(actIdx));
-            const actLng = typeof act.longitude === 'number' ? act.longitude : (matchedPlace?.longitude || lngOffset(actIdx));
+            const photoCleared = Boolean((act as any).photoCleared);
+            const preferredPhoto = photoCleared
+              ? ''
+              : (act.photoUrl as string) ||
+                (act.photo_url as string) ||
+                (act.image_url as string) ||
+                (act.image as string) ||
+                matchedPlace?.image;
+            const photoUrl = photoCleared
+              ? ''
+              : pickAuthenticPlacePhoto(
+                  preferredPhoto,
+                  realPlaces,
+                  matchedPlace || placeTitle,
+                  undefined,
+                  tripUsedPhotos
+                );
+            const actLat = typeof act.latitude === 'number' && act.latitude !== 0 ? act.latitude : matchedPlace?.latitude;
+            const actLng = typeof act.longitude === 'number' && act.longitude !== 0 ? act.longitude : matchedPlace?.longitude;
 
             const defaultTimeSlotReason =
               timeSlot === 'MORNING'
@@ -4485,6 +4628,7 @@ export default function PlannerPage() {
             has_elderly: detectedElderly,
             has_children: detectedChildren,
           },
+          sessionId: plannerSessionId,
           includeInternalDiagnostics: hasAdminInspectPermission && adminInspectMode,
         }),
       });
@@ -5000,12 +5144,8 @@ export default function PlannerPage() {
     const destName = destination.includes('Việt Nam') ? destination : `${destination}, Việt Nam`;
     const tripTitle = newTripTitle || `Chuyến đi ${destination} ${daysCount} ngày`;
 
-    // Calculate dates
-    const today = new Date();
-    const startIso = today.toISOString().split('T')[0];
-    const endDateObj = new Date(today);
-    endDateObj.setDate(today.getDate() + Math.max(1, daysCount));
-    const endIso = endDateObj.toISOString().split('T')[0];
+    // Calculate dates using inclusive day count (3 days = startDate .. startDate + 2)
+    const { startIso, endIso } = computeTripDateRange(startDate || getTodayIso(), daysCount);
 
     try {
       // 1. Create Trip directly on PostgreSQL Database via Spring Boot API
@@ -5035,27 +5175,7 @@ export default function PlannerPage() {
 
       // 2. Persist AI itinerary days into database & localStorage if activities exist
       if (Array.isArray(itineraryDays) && itineraryDays.length > 0) {
-        // Map to DayPlanItem format for immediate consumption by Trip Detail view
-        const tripDetailDays = itineraryDays.map((d) => ({
-          dayNumber: d.dayNumber,
-          title: d.title || `Ngày ${d.dayNumber} — ${destination}`,
-          dateStr: d.dateStr || `Ngày ${d.dayNumber}`,
-          activities: d.activities.map((a, idx) => ({
-            id: a.id || `act-${d.dayNumber}-${idx + 1}`,
-            timeSlot: a.timeSlot === 'MORNING' ? '08:00 – 11:30' : a.timeSlot === 'AFTERNOON' ? '14:00 – 17:00' : '19:00 – 21:30',
-            timeRange: a.timeRange || (a.timeSlot === 'MORNING' ? '08:00 – 11:30' : a.timeSlot === 'AFTERNOON' ? '14:00 – 17:00' : '19:00 – 21:30'),
-            title: a.title,
-            description: a.description || '',
-            location: a.location || destination,
-            costVnd: a.costVnd || 0,
-            costLabel: a.costLabel || (a.costVnd ? `${a.costVnd.toLocaleString('vi-VN')}₫` : 'Miễn phí'),
-            category: a.category || 'Tham quan',
-            sortOrder: idx + 1,
-            photoUrl: a.photoUrl,
-            latitude: a.latitude,
-            longitude: a.longitude,
-          })),
-        }));
+        const tripDetailDays = buildTripDetailCacheDays(itineraryDays, destination, startIso);
 
         if (typeof window !== 'undefined') {
           try {
@@ -5064,30 +5184,27 @@ export default function PlannerPage() {
         }
 
         try {
-          const mergeDays: MergeItineraryDay[] = itineraryDays.map((d) => ({
-            dayNumber: d.dayNumber,
-            activities: d.activities.map((a, idx) => ({
-              customStopName: a.title,
-              note: a.description,
-              startTime: a.timeSlot === 'MORNING' ? '08:00' : a.timeSlot === 'AFTERNOON' ? '14:00' : '19:00',
-              endTime: a.timeSlot === 'MORNING' ? '11:30' : a.timeSlot === 'AFTERNOON' ? '17:00' : '21:30',
-              sortOrder: idx + 1,
-              source: 'AI_GEMINI',
-            })),
-          }));
-          await mergeTripItinerary(realTripId, mergeDays);
+          const mergeDays: MergeItineraryDay[] = buildMergeItineraryDays(itineraryDays);
+          if (mergeDays.length > 0) {
+            await mergeTripItinerary(realTripId, mergeDays);
+          }
         } catch (itinErr) {
           console.warn('Itinerary merge error:', itinErr);
         }
       }
 
       setShowCreateTripModal(false);
-      triggerToast('🎉 Đã lưu chuyến đi và toàn bộ lịch trình AI vào Database thành công!');
-      setTimeout(() => {
-        router.push(`/trips/${realTripId}`);
-      }, 700);
+      setCreatedTripSuccessInfo({
+        id: realTripId,
+        title: tripTitle,
+        destination,
+        days: daysCount,
+        activitiesCount: Array.isArray(itineraryDays)
+          ? itineraryDays.reduce((acc, d) => acc + d.activities.length, 0)
+          : 0,
+      });
     } catch (err: any) {
-      triggerToast(`⚠️ Không thể lưu vào Database: ${err.message || 'Lỗi kết nối'}`);
+      triggerToast(`Không thể tạo chuyến đi lúc này: ${err.message || 'Vui lòng thử lại sau'}`);
     }
   };
 
@@ -5341,7 +5458,7 @@ export default function PlannerPage() {
 
             {!isGenerating && hasPlanGenerated && (
               <>
-              {/* 1. DESTINATION HERO BANNER (Top of Itinerary Workspace) */}
+              {/* 1. COMPACT EDITORIAL DESTINATION HEADER (124px) */}
               <div
                 className={styles.destinationHeroBanner}
                 style={{
@@ -5351,46 +5468,53 @@ export default function PlannerPage() {
                 <div className={styles.heroOverlay} />
                 <div className={styles.heroContent}>
                   <span className={styles.heroTag}>
-                    <MapPin size={12} color="#0284C7" />
-                    <span>{destination}</span>
+                    <MapPin size={11} color="#7DD3FC" />
+                    <span>Việt Nam · {daysCount}N{Math.max(0, daysCount - 1)}Đ</span>
                   </span>
                   <h2 className={styles.heroTitle}>{destination}</h2>
                   <p className={styles.heroSubtitle}>
                     {getDestinationTagline(destination)}
                   </p>
-                  <button
-                    type="button"
-                    className={styles.heroCtaBtn}
-                    onClick={() => {
-                      if (typeof window !== 'undefined') {
-                        window.open(`https://www.google.com/search?q=${encodeURIComponent('Du lịch ' + destination)}`, '_blank');
-                      }
-                    }}
-                  >
-                    <span>Khám phá điểm đến</span>
-                    <ArrowRight size={14} />
-                  </button>
                 </div>
 
-                <div className={styles.heroStatsGlass}>
-                  <div className={styles.heroStatRow}>
-                    <span>Thời tiết</span>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', background: '#FEF08A', color: '#B45309', padding: '2px 8px', borderRadius: '99px', fontWeight: 800, fontSize: '11.5px', boxShadow: '0 1px 4px rgba(245, 158, 11, 0.25)' }}>
-                      ☀️ {realtimeWeather?.tempFormatted || '28°C'} · {realtimeWeather?.statusVi || 'Nắng đẹp'}
-                    </span>
-                  </div>
-                  <div className={styles.heroStatRow}>
-                    <span>Thời lượng</span>
-                    <span className={styles.heroStatValue}>
-                      {daysCount}N{Math.max(0, daysCount - 1)}Đ · {peopleCount} khách
-                    </span>
-                  </div>
-                  <div className={styles.heroStatRow}>
-                    <span>Tổng dự toán</span>
-                    <span className={styles.heroStatHighlight}>
-                      ~{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.totalBaseline)}đ
-                    </span>
-                  </div>
+                <div
+                  style={{
+                    position: 'relative',
+                    zIndex: 2,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    flexWrap: 'wrap',
+                    background: 'rgba(15, 23, 42, 0.56)',
+                    backdropFilter: 'blur(8px)',
+                    border: '1px solid rgba(255, 255, 255, 0.18)',
+                    borderRadius: '10px',
+                    padding: '8px 14px',
+                    color: '#F8FAFC',
+                    fontSize: '12px',
+                    fontWeight: 500,
+                  }}
+                >
+                  <span>{realtimeWeather?.tempFormatted || '28°C'} · {realtimeWeather?.statusVi || 'Nắng đẹp'}</span>
+                  <span style={{ opacity: 0.4 }}>|</span>
+                  <span>{peopleCount} khách</span>
+                  <span style={{ opacity: 0.4 }}>|</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveMainTab('budget')}
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      color: '#7DD3FC',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      padding: 0,
+                      fontSize: '12.5px',
+                    }}
+                    title="Xem chi tiết dự toán"
+                  >
+                    ~{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.totalBaseline)}đ
+                  </button>
                 </div>
               </div>
 
@@ -5599,185 +5723,19 @@ export default function PlannerPage() {
                   <button
                     type="button"
                     className={styles.btnPrimaryActionSmall}
-                    onClick={() => setShowCoPilot(!showCoPilot)}
+                    onClick={() => {
+                      const nextState = !showCoPilot;
+                      setShowCoPilot(nextState);
+                      if (nextState && activeMainTab !== 'timeline') {
+                        setActiveMainTab('timeline');
+                      }
+                    }}
                   >
                     <Sparkles size={15} />
                     <span>Chỉnh sửa với AI</span>
                   </button>
                 </div>
               </div>
-
-              {/* Collapsible AI Copilot Re-planner */}
-              {showCoPilot && (
-                <div className={styles.aiSmartPromptBox} style={{ margin: '0 0 16px 0' }}>
-                  <div className={styles.aiSmartPromptHeader}>
-                    <div className={styles.aiSmartPromptTitle}>
-                      <Sparkles size={16} color="#0284C7" />
-                      <span>Trợ lý AI Co-Pilot: Tinh chỉnh & Điều hướng chuyến đi</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowCoPilot(false)}
-                      style={{ background: 'none', border: 'none', color: '#65758A', cursor: 'pointer', fontSize: '13px' }}
-                    >
-                      Đóng ✕
-                    </button>
-                  </div>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (coPilotInput.trim()) {
-                        handleCoPilotCommand(coPilotInput);
-                      }
-                    }}
-                    className={styles.aiSmartPromptInputWrapper}
-                  >
-                    <input
-                      type="text"
-                      className={styles.aiSmartPromptInput}
-                      placeholder="Ví dụ: Tôi muốn ngủ nướng ngày 2, đổi trưa sang hải sản, sửa giá phòng khách sạn..."
-                      value={coPilotInput}
-                      onChange={(e) => setCoPilotInput(e.target.value)}
-                      disabled={isCoPilotBusy}
-                    />
-                    <button
-                      type="submit"
-                      className={styles.aiSmartPromptBtn}
-                      disabled={isCoPilotBusy || !coPilotInput.trim()}
-                    >
-                      <Sparkles size={14} />
-                      <span>{isCoPilotBusy ? 'Đang phân tích...' : 'Gửi yêu cầu'}</span>
-                    </button>
-                  </form>
-
-                  {/* Quick Action Chips */}
-                  <div className={styles.aiSmartPromptPills}>
-                    <span className={styles.aiSmartPromptPillLabel}>Gợi ý nhanh:</span>
-                    <button
-                      type="button"
-                      className={styles.aiSmartPromptPill}
-                      onClick={() => handleCoPilotCommand(`Cho mình ngủ nướng Ngày ${activeDay}`)}
-                      disabled={isCoPilotBusy}
-                    >
-                      😴 Ngủ nướng Ngày {activeDay}
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.aiSmartPromptPill}
-                      onClick={() => handleCoPilotCommand(`Ở ${destination} có món gì ngon và quán nào chất lượng?`)}
-                      disabled={isCoPilotBusy}
-                    >
-                      🦞 Đặc sản {destination}
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.aiSmartPromptPill}
-                      onClick={() => handleCoPilotCommand(`Đổi bữa trưa Ngày ${activeDay} sang quán hải sản tươi sống`)}
-                      disabled={isCoPilotBusy}
-                    >
-                      🦀 Đổi trưa hải sản
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.aiSmartPromptPill}
-                      onClick={() => handleCoPilotCommand(`Gợi ý quán cafe view đẹp ngắm hoàng hôn ở ${destination}`)}
-                      disabled={isCoPilotBusy}
-                    >
-                      ☕ Cafe view hoàng hôn
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.aiSmartPromptPill}
-                      onClick={() => handleCoPilotCommand('Đoàn có người lớn tuổi, đi lại nhẹ nhàng thôi')}
-                      disabled={isCoPilotBusy}
-                    >
-                      👨‍👩‍👧 Nhẹ nhàng gia đình
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.aiSmartPromptPill}
-                      onClick={() => handleCoPilotCommand('Làm sao để sửa giá khách sạn và chi phí?')}
-                      disabled={isCoPilotBusy}
-                    >
-                      💵 Sửa giá khách sạn
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.aiSmartPromptPill}
-                      onClick={() => handleCoPilotCommand('Mở bản đồ di chuyển')}
-                      disabled={isCoPilotBusy}
-                    >
-                      🗺️ Mở bản đồ lộ trình
-                    </button>
-                  </div>
-
-                  {/* AI Assistant Conversational Reply Card & Suggestions */}
-                  {coPilotReply && (
-                    <div className={styles.coPilotReplyCard}>
-                      <div className={styles.coPilotReplyHeader}>
-                        <span className={styles.coPilotReplyBadge}>
-                          <Sparkles size={12} />
-                          <span>Thổ Địa Du Lịch AI Sành Sỏi VISTA</span>
-                        </span>
-                        <button
-                          type="button"
-                          className={styles.coPilotReplyDismiss}
-                          onClick={() => {
-                            setCoPilotReply(null);
-                            setCoPilotInsiderTip(null);
-                            setCoPilotProactive(null);
-                            setCoPilotSuggestions([]);
-                          }}
-                        >
-                          ✕
-                        </button>
-                      </div>
-                      <p className={styles.coPilotReplyText}>{coPilotReply}</p>
-
-                      {coPilotInsiderTip && (
-                        <div className={styles.coPilotInsiderBox}>
-                          <span className={styles.coPilotInsiderTitle}>
-                            💡 Thổ Địa Mách Nước:
-                          </span>
-                          <p className={styles.coPilotInsiderText}>{coPilotInsiderTip}</p>
-                        </div>
-                      )}
-
-                      {coPilotProactive && (
-                        <div className={styles.coPilotProactiveBox}>
-                          <span>🎯</span>
-                          <span>{coPilotProactive}</span>
-                        </div>
-                      )}
-
-                      {coPilotSuggestions.length > 0 && (
-                        <div className={styles.coPilotSuggestionsBox}>
-                          <span className={styles.coPilotSuggestionsTitle}>Gợi ý trải nghiệm dành riêng cho bạn:</span>
-                          <div className={styles.coPilotSuggestionsList}>
-                            {coPilotSuggestions.map((sug) => (
-                              <div key={sug.name} className={styles.coPilotSuggestionItem}>
-                                <div className={styles.coPilotSuggestionInfo}>
-                                  <span className={styles.coPilotSuggestionName}>{sug.name}</span>
-                                  <span className={styles.coPilotSuggestionMeta}>
-                                    {sug.category} · {sug.priceMin ? `${new Intl.NumberFormat('vi-VN').format(sug.priceMin)}đ` : 'Miễn phí'}
-                                  </span>
-                                </div>
-                                <button
-                                  type="button"
-                                  className={styles.coPilotSuggestionAddBtn}
-                                  onClick={() => handleAddSuggestionToDay(sug, activeDay)}
-                                >
-                                  + Thêm vào Ngày {activeDay}
-                                </button>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
 
               {/* 3. MAIN NAVIGATION TABS (4 Tabs) */}
               <div className={styles.mainNavTabs}>
@@ -5815,9 +5773,13 @@ export default function PlannerPage() {
                 </button>
               </div>
 
-              {/* 4. TAB CONTENT: TIMELINE (3 COLUMNS) */}
+              {/* 4. TAB CONTENT: TIMELINE (SPLIT WORKSPACE WITH OPTIONAL SIDE CO-PILOT) */}
               {activeMainTab === 'timeline' && (
-                <div className={styles.timelineThreeColumnsGrid}>
+                <div
+                  className={`${styles.timelineThreeColumnsGrid} ${
+                    showCoPilot ? styles.timelineThreeColumnsGridWithCoPilot : ''
+                  }`}
+                >
                   {/* SUB-COLUMN 1: Vertical Day Navigation */}
                   <div className={styles.subDayNav}>
                     {itineraryDays.map((d) => {
@@ -5839,7 +5801,8 @@ export default function PlannerPage() {
                     })}
                   </div>
 
-                  {/* SUB-COLUMN 2: Center Timeline List */}
+                  {/* SUB-COLUMN 2: Main Column (Timeline + Compact Route Map Below) */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', minWidth: 0 }}>
                   <div className={styles.subTimelineCenter}>
                     {/* Day Title & Meta Chips */}
                     <div className={styles.timelineDayHeader}>
@@ -5854,42 +5817,6 @@ export default function PlannerPage() {
                         <span className={styles.timelineDayMetaItem} title="Dự toán trọn gói trong ngày cho cả đoàn">
                           <Wallet size={13} color="#0284C7" />
                           <span>~ {new Intl.NumberFormat('vi-VN').format(currentDaySubtotal)}đ</span>
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Transparent Daily Cost Breakdown Strip (Giải thích rõ cấu thành dự toán Ngày) */}
-                    <div
-                      style={{
-                        marginBottom: '12px',
-                        padding: '10px 14px',
-                        borderRadius: '10px',
-                        background: '#F8FAFC',
-                        border: '1px solid #E2E8F0',
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '8px',
-                        fontSize: '12px',
-                        color: '#334155',
-                      }}
-                    >
-                      <div style={{ fontWeight: 700, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <span>📊 Cấu thành dự toán Ngày {activeDay} ({peopleCount} người):</span>
-                      </div>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
-                        <span style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '3px 8px' }}>
-                          🎟️ Vé tham quan: <strong>{currentDayBreakdown.ticketsGroup > 0 ? `${new Intl.NumberFormat('vi-VN').format(currentDayBreakdown.ticketsGroup)}đ` : '0đ (Miễn phí vé)'}</strong>
-                        </span>
-                        <span style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '3px 8px' }}>
-                          🍜 Ăn uống 3 bữa & Cà phê: <strong>{new Intl.NumberFormat('vi-VN').format(currentDayBreakdown.dailyDining)}đ</strong>
-                        </span>
-                        <span style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '3px 8px' }}>
-                          🛵 Đi lại ({budgetBreakdown.vehicleDescription}): <strong>{new Intl.NumberFormat('vi-VN').format(currentDayBreakdown.transport)}đ</strong>
-                        </span>
-                        <span style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '3px 8px' }}>
-                          🏨 Phân bổ lưu trú: <strong>{new Intl.NumberFormat('vi-VN').format(currentDayBreakdown.stayAlloc)}đ</strong>
                         </span>
                       </div>
                     </div>
@@ -5937,46 +5864,46 @@ export default function PlannerPage() {
                         gap: '8px',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <Sparkles size={15} color="#0284C7" />
-                        <span style={{ fontSize: '12px', fontWeight: 700, color: '#0369A1' }}>
-                          Thao tác nhanh Ngày {activeDay}:
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <Sparkles size={14} color="#0284C7" />
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: '#334155' }}>
+                          Ngày {activeDay}
                         </span>
                       </div>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
                         <button
                           type="button"
                           disabled={isReplanLoading}
                           onClick={() => executeStructuredReplan(`Dời bữa trưa Ngày ${activeDay} muộn hơn 45 phút`, { action: 'SHIFT_LUNCH', shift_minutes: 45 })}
                           style={{
-                            padding: '4px 10px',
-                            borderRadius: '6px',
+                            padding: '5px 11px',
+                            borderRadius: '8px',
                             background: '#FFFFFF',
-                            border: '1px solid #0284C7',
-                            color: '#0284C7',
+                            border: '1px solid #E2E8F0',
+                            color: '#0F172A',
                             fontSize: '11.5px',
                             fontWeight: 600,
                             cursor: 'pointer',
                           }}
                         >
-                          ⏰ Dời bữa trưa +45p
+                          Dời bữa trưa +45p
                         </button>
                         <button
                           type="button"
                           disabled={isReplanLoading}
                           onClick={() => executeStructuredReplan(`Kích hoạt phương án mưa trong nhà Ngày ${activeDay}`, { action: 'RAIN_BACKUP' })}
                           style={{
-                            padding: '4px 10px',
-                            borderRadius: '6px',
+                            padding: '5px 11px',
+                            borderRadius: '8px',
                             background: '#FFFFFF',
-                            border: '1px solid #0284C7',
-                            color: '#0284C7',
+                            border: '1px solid #E2E8F0',
+                            color: '#0F172A',
                             fontSize: '11.5px',
                             fontWeight: 600,
                             cursor: 'pointer',
                           }}
                         >
-                          🌧️ Đổi phương án mưa
+                          Đổi phương án mưa
                         </button>
                         {undoSnapshot && (
                           <button
@@ -6055,56 +5982,124 @@ export default function PlannerPage() {
                       </div>
                     )}
 
-                    {/* Warnings / Smart Advisories */}
-                    {planWarnings && planWarnings.length > 0 && (
-                      <div style={{ marginBottom: '16px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                        {planWarnings.map((w, idx) => {
-                          const isTip = w.includes('Gợi ý') || w.includes('Mẹo') || w.includes('💡') || w.includes('tối ưu');
-                          return (
+                    {/* Warnings / Smart Advisories (Grouped & Minimal) */}
+                    {planWarnings && planWarnings.length > 0 && (() => {
+                      const unverifiedWarnings = planWarnings.filter((w) =>
+                        w.toLowerCase().includes('chưa xác minh giờ mở cửa của')
+                      );
+                      const otherWarnings = planWarnings.filter(
+                        (w) => !w.toLowerCase().includes('chưa xác minh giờ mở cửa của')
+                      );
+                      const unverifiedPlaces = unverifiedWarnings.map((w) => {
+                        const m = w.match(/Chưa xác minh giờ mở cửa của\s+([^,]+)/i);
+                        return m ? m[1].trim() : w;
+                      });
+
+                      return (
+                        <div style={{ marginBottom: '14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          {unverifiedWarnings.length > 0 && (
                             <div
-                              key={idx}
                               style={{
                                 padding: '10px 14px',
                                 borderRadius: '12px',
-                                background: isTip
-                                  ? 'linear-gradient(90deg, #F0F9FF 0%, #F8FAFC 100%)'
-                                  : 'linear-gradient(90deg, #FFFBEB 0%, #FEF3C7 100%)',
-                                border: isTip ? '1px solid #BAE6FD' : '1px solid #FDE68A',
-                                borderLeft: isTip ? '3.5px solid #0284C7' : '3.5px solid #D97706',
-                                boxShadow: '0 2px 8px rgba(2, 132, 199, 0.05)',
-                                color: isTip ? '#0369A1' : '#92400E',
+                                background: '#F8FAFC',
+                                border: '1px solid #E2E8F0',
+                                color: '#334155',
                                 fontSize: '12.5px',
-                                fontWeight: 500,
-                                lineHeight: 1.45,
-                                display: 'flex',
-                                alignItems: 'flex-start',
-                                gap: '10px',
                               }}
                             >
-                              <span
+                              <div
                                 style={{
-                                  width: '22px',
-                                  height: '22px',
-                                  borderRadius: '7px',
-                                  background: isTip ? '#E0F2FE' : '#FEF3C7',
-                                  color: isTip ? '#0284C7' : '#D97706',
-                                  display: 'inline-flex',
+                                  display: 'flex',
                                   alignItems: 'center',
-                                  justifyContent: 'center',
-                                  fontSize: '12px',
-                                  fontWeight: 800,
-                                  flexShrink: 0,
-                                  marginTop: '1px',
+                                  justifyContent: 'space-between',
+                                  gap: '12px',
+                                  flexWrap: 'wrap',
                                 }}
                               >
-                                {isTip ? '💡' : 'ℹ️'}
-                              </span>
-                              <span>{w}</span>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 500 }}>
+                                  <span style={{ color: '#64748B', fontWeight: 700 }}>ⓘ</span>
+                                  <span>
+                                    <strong>{unverifiedWarnings.length}</strong> địa điểm chưa xác minh giờ mở cửa
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowUnverifiedHoursDetails((prev) => !prev)}
+                                  style={{
+                                    background: 'transparent',
+                                    border: 'none',
+                                    color: '#0284C7',
+                                    fontSize: '12px',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                    padding: '2px 4px',
+                                  }}
+                                >
+                                  {showUnverifiedHoursDetails ? 'Thu gọn ▴' : 'Xem chi tiết ▾'}
+                                </button>
+                              </div>
+
+                              {showUnverifiedHoursDetails && (
+                                <div
+                                  style={{
+                                    marginTop: '10px',
+                                    paddingTop: '10px',
+                                    borderTop: '1px solid #E2E8F0',
+                                    display: 'flex',
+                                    flexWrap: 'wrap',
+                                    gap: '6px',
+                                  }}
+                                >
+                                  {unverifiedPlaces.map((place, pIdx) => (
+                                    <span
+                                      key={pIdx}
+                                      style={{
+                                        padding: '3px 9px',
+                                        borderRadius: '999px',
+                                        background: '#FFFFFF',
+                                        border: '1px solid #E2E8F0',
+                                        fontSize: '11.5px',
+                                        color: '#475569',
+                                      }}
+                                    >
+                                      {place}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                             </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                          )}
+
+                          {otherWarnings.map((w, idx) => {
+                            const isTip = w.includes('Gợi ý') || w.includes('Mẹo') || w.includes('💡') || w.includes('tối ưu');
+                            return (
+                              <div
+                                key={idx}
+                                style={{
+                                  padding: '10px 14px',
+                                  borderRadius: '12px',
+                                  background: isTip ? '#F8FAFC' : '#FFF7ED',
+                                  border: isTip ? '1px solid #E2E8F0' : '1px solid #FED7AA',
+                                  color: isTip ? '#334155' : '#9A3412',
+                                  fontSize: '12.5px',
+                                  fontWeight: 500,
+                                  lineHeight: 1.45,
+                                  display: 'flex',
+                                  alignItems: 'flex-start',
+                                  gap: '8px',
+                                }}
+                              >
+                                <span style={{ fontSize: '12px', flexShrink: 0, marginTop: '1px' }}>
+                                  {isTip ? 'ⓘ' : '⚠'}
+                                </span>
+                                <span>{w}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
 
                     {/* Empty Day / Departure-Only Day Banner */}
                     {currentDayPlan && (!currentDayPlan.activities || currentDayPlan.activities.length === 0) && (
@@ -6204,7 +6199,12 @@ export default function PlannerPage() {
                           const distKmStr = distKm.toLocaleString('vi-VN');
                           const isWalkable = distKm <= 1.2;
                           const walkMin = Math.max(5, Math.round(distKm * 12));
-                          const driveMin = Math.max(6, Math.round(distKm * 3.2 + 4));
+                          const fallbackDriveMin = Math.max(6, Math.round(distKm * 3.2 + 4));
+                          const apiDriveMin =
+                            typeof nextAct.travelDurationFromPreviousMinutes === 'number' && nextAct.travelDurationFromPreviousMinutes > 0
+                              ? nextAct.travelDurationFromPreviousMinutes
+                              : null;
+                          const driveMin = apiDriveMin ?? fallbackDriveMin;
                           const travelMin = isWalkable ? walkMin : driveMin;
                           const modeLabel = isWalkable
                             ? `🚶 Đi bộ ~${walkMin} phút (hoặc 🛵 Xe máy/Taxi ~${driveMin} phút)`
@@ -6243,12 +6243,9 @@ export default function PlannerPage() {
                         return (
                           <React.Fragment key={act.id}>
                             <div className={styles.timelineRow}>
-                              <div className={styles.timelineTimeLabel} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px', minWidth: '64px' }}>
-                                <span style={{ fontWeight: 800, color: '#0F172A', fontSize: '13px' }}>{startTime}</span>
-                                <span style={{ fontSize: '11px', color: '#64748B', fontWeight: 600 }}>đến {endTime}</span>
-                                <span style={{ fontSize: '10px', color: '#0284C7', background: '#E0F2FE', padding: '1px 6px', borderRadius: '99px', fontWeight: 700, marginTop: '2px' }}>
-                                  ⏱️ {stayMinutes}p
-                                </span>
+                              <div className={styles.timelineTimeLabel} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '1px', minWidth: '50px' }}>
+                                <span style={{ fontWeight: 700, color: '#0F172A', fontSize: '12.5px' }}>{startTime}</span>
+                                <span style={{ fontSize: '10.5px', color: '#64748B', fontWeight: 500 }}>{stayMinutes}p</span>
                               </div>
 
                               <div className={styles.timelineTrack}>
@@ -6256,7 +6253,11 @@ export default function PlannerPage() {
                                 <div className={styles.timelineLine} />
                               </div>
 
-                              <div className={styles.activityCard}>
+                              <div
+                                className={styles.activityCard}
+                                style={{ flexDirection: 'column', alignItems: 'stretch', gap: '8px' }}
+                              >
+                                <div className={styles.activityMainRow}>
                                 {(() => {
                                   const effectivePhoto = (() => {
                                     if (act.photoUrl && !act.photoUrl.includes('unsplash.com')) {
@@ -6294,149 +6295,78 @@ export default function PlannerPage() {
                                     />
                                   ) : null;
                                 })()}
-                                <div className={styles.activityContent}>
+                                <div
+                                  className={styles.activityContent}
+                                  style={{ cursor: 'pointer' }}
+                                  onClick={() => setExpandedActivityId((prev) => (prev === act.id ? null : act.id))}
+                                  title="Nhấn để xem chi tiết địa điểm"
+                                >
+                                  {/* Dòng 1: STT + Tên + Danh mục nhỏ */}
                                   <div className={styles.activityTitleRow}>
                                     <h5 className={styles.activityTitle}>
-                                      <span style={{ color: '#0284C7', marginRight: '5px', fontWeight: 800 }}>#{actIdx + 1}</span>
+                                      <span style={{ color: '#0284C7', marginRight: '5px', fontWeight: 700 }}>#{actIdx + 1}</span>
                                       {act.title}
                                     </h5>
-                                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-                                      <span className={styles.categoryPill}>{act.category}</span>
-                                      <span
-                                        style={{
-                                          fontSize: '11px',
-                                          fontWeight: 600,
-                                          color: openInfo.color,
-                                          background: openInfo.bg,
-                                          border: `1px solid ${openInfo.border}`,
-                                          borderRadius: '999px',
-                                          padding: '2px 8px',
-                                          display: 'inline-flex',
-                                          alignItems: 'center',
-                                          gap: '4px',
-                                        }}
-                                      >
-                                        <span
-                                          style={{
-                                            width: '6px',
-                                            height: '6px',
-                                            borderRadius: '50%',
-                                            background: openInfo.dot,
-                                          }}
-                                        />
-                                        {openInfo.text}
-                                      </span>
-                                    </div>
+                                    <span className={styles.categoryPill}>{act.category}</span>
                                   </div>
+
+                                  {/* Dòng 2: Mô tả tối đa 1 dòng */}
                                   <p className={styles.activityDesc}>{act.description}</p>
 
-                                  {/* 1-Click Rain Backup Suggestion (Indoor Fallback) */}
-                                  {act.rainBackupSuggestion && (act.rainBackupSuggestion.destinationId || act.rainBackupSuggestion.destination_id) && (
-                                    <div
-                                      style={{
-                                        marginTop: '6px',
-                                        padding: '6px 10px',
-                                        borderRadius: '8px',
-                                        background: '#F8FAFC',
-                                        border: '1px dashed #94A3B8',
-                                        fontSize: '11.5px',
-                                        color: '#334155',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'space-between',
-                                        gap: '8px',
-                                        flexWrap: 'wrap',
-                                      }}
-                                    >
-                                      <span>
-                                        🌧️ <strong>Nếu trời mưa:</strong> Đổi sang <strong>{act.rainBackupSuggestion.destinationName || act.rainBackupSuggestion.destination_name || act.rainBackupSuggestion.name}</strong>
-                                        {(act.rainBackupSuggestion.distanceKm ?? act.rainBackupSuggestion.distance_km) !== undefined && (
-                                          <span style={{ color: '#64748B' }}> ({act.rainBackupSuggestion.distanceKm ?? act.rainBackupSuggestion.distance_km} km)</span>
-                                        )}
-                                      </span>
-                                      <button
-                                        type="button"
-                                        disabled={isReplanLoading || act.isLocked}
-                                        onClick={() =>
-                                          executeStructuredReplan(
-                                            `Đổi '${act.title}' sang điểm trong nhà '${act.rainBackupSuggestion?.destinationName || act.rainBackupSuggestion?.destination_name || act.rainBackupSuggestion?.name}' do trời mưa`,
-                                            {
-                                              action: 'REPLACE_STOP',
-                                              target_destination_id: act.id,
-                                              replacement_destination_id: act.rainBackupSuggestion?.destinationId || act.rainBackupSuggestion?.destination_id,
-                                            }
-                                          )
-                                        }
-                                        style={{
-                                          minHeight: 0,
-                                          padding: '3px 8px',
-                                          borderRadius: '6px',
-                                          border: '1px solid #0284C7',
-                                          background: '#E0F2FE',
-                                          color: '#0369A1',
-                                          fontSize: '11px',
-                                          fontWeight: 700,
-                                          cursor: isReplanLoading || act.isLocked ? 'not-allowed' : 'pointer',
-                                          opacity: isReplanLoading || act.isLocked ? 0.55 : 1,
-                                        }}
-                                      >
-                                        {act.isLocked ? 'Đang khóa' : 'Đổi ngay'}
-                                      </button>
-                                    </div>
-                                  )}
+                                  {/* Dòng 3: Giờ dự kiến · Thời lượng · Trạng thái xác minh ngắn gọn */}
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '11px', color: '#64748B' }}>
+                                    <span>{startTime}–{endTime} · {stayMinutes}p</span>
+                                    <span>·</span>
+                                    <span style={{ color: openInfo.color, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                      <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: openInfo.dot }} />
+                                      {act.dataConfidence === 'UNVERIFIED_HOURS' ? 'Chưa xác minh' : 'Mở cửa'}
+                                    </span>
+                                    {act.isLocked && <span style={{ color: '#B45309', fontWeight: 600 }}>· Đã khóa</span>}
+                                    {act.rainBackupSuggestion && (act.rainBackupSuggestion.destinationId || act.rainBackupSuggestion.destination_id) && (
+                                      <span style={{ color: '#0284C7', fontWeight: 600 }}>· Có điểm tránh mưa</span>
+                                    )}
+                                  </div>
                                 </div>
 
-                                <div className={styles.activityRightSide} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
-                                  <span className={isPaid ? styles.activityPriceBadgePaid : styles.activityPriceBadge}>
+                                <div className={styles.activityRightSide} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
+                                  <span className={isPaid ? styles.activityPriceBadgePaid : styles.activityPriceBadge} style={{ padding: '2px 8px', fontSize: '11.5px' }}>
                                     {priceText}
                                   </span>
-                                  {spendingSubHint && (
-                                    <span style={{ fontSize: '10.5px', color: '#475569', background: '#F1F5F9', padding: '2px 6px', borderRadius: '6px', fontWeight: 600, textAlign: 'right', whiteSpace: 'nowrap' }}>
-                                      {spendingSubHint}
-                                    </span>
-                                  )}
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '2px' }}>
+                                  <div className={styles.activityHoverActions}>
                                     <button
                                       type="button"
                                       onClick={() => toggleActivityLock(act.id)}
                                       title={act.isLocked ? "Đang khóa khung giờ (Bấm để mở khóa)" : "Khóa mốc thời gian này khi tính lại lịch"}
                                       style={{
                                         minHeight: 0,
-                                        padding: '4px 7px',
+                                        padding: '3px 6px',
                                         borderRadius: '6px',
                                         border: act.isLocked ? '1px solid #F59E0B' : '1px solid #E2E8F0',
                                         background: act.isLocked ? '#FEF3C7' : '#FFFFFF',
                                         color: act.isLocked ? '#B45309' : '#64748B',
-                                        fontSize: '11px',
-                                        fontWeight: 700,
+                                        fontSize: '10.5px',
+                                        fontWeight: 600,
                                         cursor: 'pointer',
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: '3px',
                                       }}
                                     >
-                                      <span>{act.isLocked ? '🔒 Khóa' : '🔓 Tự do'}</span>
+                                      {act.isLocked ? '🔒' : '🔓'}
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => handleMoveActivityOrder(actIdx, 'up')}
                                       disabled={actIdx === 0}
-                                      title="Đẩy điểm này lên sớm hơn (Tự động tính lại giờ & quãng đường)"
+                                      title="Đẩy điểm này lên sớm hơn"
                                       style={{
-                                        width: '26px',
-                                        height: '26px',
+                                        width: '22px',
+                                        height: '22px',
                                         minHeight: 0,
                                         padding: 0,
                                         borderRadius: '6px',
                                         border: '1px solid #E2E8F0',
-                                        background: actIdx === 0 ? '#F8FAFC' : '#FFFFFF',
+                                        background: '#FFFFFF',
                                         color: actIdx === 0 ? '#CBD5E1' : '#334155',
-                                        fontSize: '12px',
-                                        fontWeight: 700,
+                                        fontSize: '11px',
                                         cursor: actIdx === 0 ? 'not-allowed' : 'pointer',
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
                                       }}
                                     >
                                       ↑
@@ -6445,22 +6375,18 @@ export default function PlannerPage() {
                                       type="button"
                                       onClick={() => handleMoveActivityOrder(actIdx, 'down')}
                                       disabled={actIdx === totalActs - 1}
-                                      title="Chuyển điểm này xuống muộn hơn (Tự động tính lại giờ & quãng đường)"
+                                      title="Chuyển điểm này xuống muộn hơn"
                                       style={{
-                                        width: '26px',
-                                        height: '26px',
+                                        width: '22px',
+                                        height: '22px',
                                         minHeight: 0,
                                         padding: 0,
                                         borderRadius: '6px',
                                         border: '1px solid #E2E8F0',
-                                        background: actIdx === totalActs - 1 ? '#F8FAFC' : '#FFFFFF',
+                                        background: '#FFFFFF',
                                         color: actIdx === totalActs - 1 ? '#CBD5E1' : '#334155',
-                                        fontSize: '12px',
-                                        fontWeight: 700,
+                                        fontSize: '11px',
                                         cursor: actIdx === totalActs - 1 ? 'not-allowed' : 'pointer',
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
                                       }}
                                     >
                                       ↓
@@ -6468,50 +6394,84 @@ export default function PlannerPage() {
                                     <button
                                       type="button"
                                       className={styles.activityMenuBtn}
-                                      onClick={() => {
-                                        setReplaceTargetActivityId(act.id);
-                                      }}
+                                      onClick={() => setReplaceTargetActivityId(act.id)}
                                       title="Đổi địa điểm khác hoặc xóa"
                                     >
-                                      <MoreHorizontal size={16} />
+                                      <MoreHorizontal size={15} />
                                     </button>
                                   </div>
                                 </div>
+                                </div>
+
+                                {/* Expanded Detail Drawer (chỉ mở khi nhấn vào địa điểm) */}
+                                {expandedActivityId === act.id && (
+                                  <div
+                                    style={{
+                                      borderTop: '1px solid #F1F5F9',
+                                      paddingTop: '8px',
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: '6px',
+                                      fontSize: '12px',
+                                      color: '#475569',
+                                    }}
+                                  >
+                                    <div>{act.description}</div>
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', fontSize: '11.5px', color: '#334155' }}>
+                                      <span>🕒 {openInfo.text}</span>
+                                      {spendingSubHint && <span>💵 {spendingSubHint}</span>}
+                                    </div>
+                                    {act.rainBackupSuggestion && (act.rainBackupSuggestion.destinationId || act.rainBackupSuggestion.destination_id) && (
+                                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', background: '#F8FAFC', padding: '6px 10px', borderRadius: '8px', border: '1px solid #E2E8F0' }}>
+                                        <span>
+                                          Nếu trời mưa: Đổi sang <strong>{act.rainBackupSuggestion.destinationName || act.rainBackupSuggestion.destination_name || act.rainBackupSuggestion.name}</strong>
+                                          {(act.rainBackupSuggestion.distanceKm ?? act.rainBackupSuggestion.distance_km) !== undefined && (
+                                            <span style={{ color: '#64748B' }}> ({act.rainBackupSuggestion.distanceKm ?? act.rainBackupSuggestion.distance_km} km)</span>
+                                          )}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          disabled={isReplanLoading || act.isLocked}
+                                          onClick={() =>
+                                            executeStructuredReplan(
+                                              `Đổi '${act.title}' sang điểm trong nhà '${act.rainBackupSuggestion?.destinationName || act.rainBackupSuggestion?.destination_name || act.rainBackupSuggestion?.name}' do trời mưa`,
+                                              {
+                                                action: 'REPLACE_STOP',
+                                                target_destination_id: act.id,
+                                                replacement_destination_id: act.rainBackupSuggestion?.destinationId || act.rainBackupSuggestion?.destination_id,
+                                              }
+                                            )
+                                          }
+                                          style={{
+                                            padding: '3px 8px',
+                                            borderRadius: '6px',
+                                            border: '1px solid #0284C7',
+                                            background: '#FFFFFF',
+                                            color: '#0284C7',
+                                            fontSize: '11px',
+                                            fontWeight: 600,
+                                            cursor: isReplanLoading || act.isLocked ? 'not-allowed' : 'pointer',
+                                          }}
+                                        >
+                                          Đổi ngay
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
                               </div>
                             </div>
 
-                            {/* Inter-Stop Route Leg & Time-Gap Explanation Strip */}
+                            {/* Compact 1-Line Inter-Stop Route Connector */}
                             {legInfo && (
-                              <div
-                                style={{
-                                  marginLeft: '86px',
-                                  marginBottom: '12px',
-                                  marginTop: '-4px',
-                                  padding: '9px 13px',
-                                  borderRadius: '10px',
-                                  background: 'linear-gradient(90deg, #F0F9FF 0%, #F8FAFC 100%)',
-                                  borderLeft: '3px solid #0EA5E9',
-                                  borderTop: '1px solid #E2E8F0',
-                                  borderRight: '1px solid #E2E8F0',
-                                  borderBottom: '1px solid #E2E8F0',
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: '4px',
-                                  fontSize: '12px',
-                                  color: '#334155',
-                                }}
-                              >
-                                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-                                  <span style={{ fontWeight: 700, color: '#0284C7' }}>
-                                    📍 Chặng {actIdx + 1} → {actIdx + 2}: ~{legInfo.distKmStr} km
-                                  </span>
-                                  <span>·</span>
-                                  <span>{legInfo.modeLabel}</span>
-                                </div>
-                                {legInfo.gapWindowStr && legInfo.gapExplanation && (
-                                  <div style={{ color: '#475569', background: '#FFFFFF', padding: '5px 8px', borderRadius: '6px', border: '1px solid #E2E8F0' }}>
-                                    <strong style={{ color: '#0F172A' }}>⏳ Khung {legInfo.gapWindowStr}:</strong> {legInfo.gapExplanation}
-                                  </div>
+                              <div className={styles.legConnector}>
+                                <span style={{ color: '#0284C7', fontWeight: 600 }}>
+                                  ↳ Chặng {actIdx + 1}→{actIdx + 2}: ~{legInfo.distKmStr} km
+                                </span>
+                                <span>·</span>
+                                <span>{legInfo.modeLabel}</span>
+                                {legInfo.gapWindowStr && (
+                                  <span style={{ color: '#475569' }}>· Nghỉ {legInfo.gapWindowStr}</span>
                                 )}
                               </div>
                             )}
@@ -6548,53 +6508,64 @@ export default function PlannerPage() {
                     </div>
                   </div>
 
-                  {/* SUB-COLUMN 3: Right Sidebar Quick Insights */}
-                  <div className={styles.subRightSidebar}>
-                    {/* Card 1: Tổng dự toán chuyến đi */}
-                    <div
-                      className={styles.budgetSummaryCard}
-                      onClick={() => setActiveMainTab('budget')}
-                      role="button"
-                      tabIndex={0}
-                    >
-                      <div className={styles.budgetSummaryHeader}>
-                        <div className={styles.budgetSummaryTitleGroup}>
-                          <div className={styles.budgetIcon}>
-                            <Wallet size={18} color="#0284C7" />
-                          </div>
-                          <div>
-                            <span className={styles.budgetSummaryLabel}>Tổng dự toán chuyến đi</span>
-                            <div className={styles.budgetTotalNumber}>
-                              {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.totalBaseline)}đ
-                            </div>
-                          </div>
-                        </div>
-                        <ChevronRight size={18} color="#65758A" />
-                      </div>
-                      <div className={styles.budgetSubtext}>
-                        {peopleCount} người · {duration}
-                      </div>
-                    </div>
-
-                    {/* Card 2: Tuyến đường Ngày activeDay */}
+                  {/* SUB-PANEL BELOW TIMELINE: Compact Collapsible Route Map */}
+                  <div className={styles.subRightSidebar} style={{ width: '100%' }}>
+                    {isMapPanelCollapsed ? (
+                      <button
+                        type="button"
+                        onClick={() => setIsMapPanelCollapsed(false)}
+                        title="Mở rộng bản đồ tuyến đường"
+                        style={{
+                          background: '#FFFFFF',
+                          border: '1px solid #E2EAF0',
+                          borderRadius: '12px',
+                          padding: '10px 16px',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          width: '100%',
+                          color: '#0284C7',
+                          fontWeight: 600,
+                          fontSize: '13px',
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                          <MapPin size={15} />
+                          Bản đồ tuyến đường Ngày {activeDay} ({mapMarkers.length} điểm dừng)
+                        </span>
+                        <span style={{ fontSize: '12px' }}>Mở rộng ▾</span>
+                      </button>
+                    ) : (
+                    /* Card: Tuyến đường Ngày activeDay */
                     <div className={styles.routePreviewCard}>
-                      <div className={styles.routeCardHeader}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <MapPin size={16} color="#0284C7" />
-                          <span style={{ fontSize: '14px', fontWeight: 700, color: '#142D4E' }}>
-                            Tuyến đường Ngày {activeDay}
+                      <div className={styles.routeCardHeader} style={{ justifyContent: 'space-between' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <MapPin size={15} color="#0284C7" />
+                          <span style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A' }}>
+                            Bản đồ Ngày {activeDay}
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          style={{ fontSize: '12px', color: '#0284C7', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600 }}
-                          onClick={() => setActiveMainTab('map')}
-                        >
-                          Bản đồ lớn →
-                        </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <button
+                            type="button"
+                            style={{ fontSize: '11.5px', color: '#0284C7', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600 }}
+                            onClick={() => setActiveMainTab('map')}
+                          >
+                            Mở lớn →
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setIsMapPanelCollapsed(true)}
+                            style={{ fontSize: '11.5px', color: '#64748B', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', cursor: 'pointer', padding: '2px 7px' }}
+                            title="Thu gọn bản đồ"
+                          >
+                            Thu gọn
+                          </button>
+                        </div>
                       </div>
 
-                      {/* Mini Map Route Preview Card (GPU-friendly, 0-lag) */}
+                        {/* Mini Map Route Preview Card (Compact Bottom Strip) */}
                       <div
                         className={styles.miniMapWrapper}
                         onClick={() => setActiveMainTab('map')}
@@ -6605,11 +6576,13 @@ export default function PlannerPage() {
                           display: 'flex',
                           flexDirection: 'column',
                           justifyContent: 'space-between',
-                          padding: '14px 16px',
+                          padding: '12px 16px',
+                          minHeight: '108px',
+                          height: 'auto',
                           color: '#FFFFFF',
                           position: 'relative',
                           overflow: 'hidden',
-                          boxShadow: '0 4px 14px rgba(2, 132, 199, 0.18)',
+                          boxShadow: '0 3px 10px rgba(2, 132, 199, 0.14)',
                           transition: 'transform 0.15s ease, box-shadow 0.15s ease',
                         }}
                       >
@@ -6715,33 +6688,344 @@ export default function PlannerPage() {
                             display: 'flex',
                             justifyContent: 'space-between',
                             alignItems: 'center',
-                            borderTop: '1px solid rgba(255,255,255,0.22)',
+                            borderTop: '1px solid rgba(255,255,255,0.2)',
                             paddingTop: '8px',
                           }}
                         >
-                          <span style={{ fontSize: '12px', color: '#E0F2FE' }}>🗺️ Xem tương tác toạ độ &amp; vệ tinh</span>
+                          <span style={{ fontSize: '11.5px', color: '#E0F2FE' }}>Bản đồ tương tác</span>
                           <span
                             style={{
                               fontSize: '11.5px',
                               fontWeight: 700,
                               color: '#0284C7',
                               background: '#FFFFFF',
-                              padding: '3px 10px',
-                              borderRadius: '6px',
-                              boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
+                              padding: '4px 10px',
+                              borderRadius: '8px',
                             }}
                           >
                             Mở bản đồ lớn ↗
                           </span>
                         </div>
                       </div>
-
-                      {/* Route Sequence Footer */}
-                      <div className={styles.routeStopsFooter}>
-                        <span>📍 {currentDayPlan?.activities?.map((a) => a.title).join(' → ')}</span>
-                      </div>
                     </div>
+                    )}
                   </div>
+                  </div>
+
+                  {/* SUB-COLUMN 3 (WHEN OPEN): SIDE-BY-SIDE CONTEXT-AWARE AI CO-PILOT */}
+                  {showCoPilot && (() => {
+                    const selectedAct = currentDayPlan?.activities?.find((a) => a.id === expandedActivityId) || null;
+                    const smartQuickChips = selectedAct
+                      ? [
+                          { icon: <RefreshCw size={12} color="#0284C7" />, label: `Đổi ${selectedAct.title}`, cmd: `Ngày ${activeDay} đổi ${selectedAct.title} sang địa điểm khác phù hợp hơn` },
+                          { icon: <Coffee size={12} color="#0284C7" />, label: 'Thêm cafe gần đây', cmd: `Ngày ${activeDay} thêm quán cà phê yên tĩnh gần ${selectedAct.title}` },
+                          { icon: <Trash2 size={12} color="#DC2626" />, label: 'Bỏ điểm này', cmd: `Ngày ${activeDay} bỏ ${selectedAct.title}` },
+                        ]
+                      : [
+                          { icon: <Clock size={12} color="#0284C7" />, label: `Ngủ nướng Ngày ${activeDay}`, cmd: `Cho mình ngủ nướng Ngày ${activeDay}` },
+                          { icon: <Coffee size={12} color="#0284C7" />, label: `Thêm cafe Ngày ${activeDay}`, cmd: `Ngày ${activeDay} thêm quán cà phê view đẹp ở ${destination}` },
+                          { icon: <UtensilsCrossed size={12} color="#0284C7" />, label: 'Đổi trưa hải sản', cmd: `Đổi bữa trưa Ngày ${activeDay} sang quán hải sản tươi sống` },
+                          { icon: <Users size={12} color="#0284C7" />, label: 'Nhẹ nhàng gia đình', cmd: 'Đoàn có người lớn tuổi, đi lại nhẹ nhàng thôi' },
+                        ];
+
+                    return (
+                      <aside className={styles.coPilotSidePanel} aria-label="Trợ lý AI Co-Pilot">
+                        {/* Tầng 1: Header hiện đại */}
+                        <div className={styles.coPilotSideHeader}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0 }}>
+                            <span className={styles.coPilotBrandIcon}>
+                              <Sparkles size={15} />
+                            </span>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A', lineHeight: 1.2 }}>
+                                Trợ lý AI VISTA
+                              </div>
+                              <div
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  fontSize: '11px',
+                                  color: '#0284C7',
+                                  fontWeight: 600,
+                                  marginTop: '1px',
+                                  maxWidth: '210px',
+                                  whiteSpace: 'nowrap',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                }}
+                                title={selectedAct ? `Đang chọn: ${selectedAct.title}` : `Đang xem Ngày ${activeDay}`}
+                              >
+                                {selectedAct ? <MapPin size={10} /> : <Calendar size={10} />}
+                                <span>{selectedAct ? selectedAct.title : `Ngày ${activeDay} · ${destination}`}</span>
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className={styles.coPilotCloseBtn}
+                            onClick={() => setShowCoPilot(false)}
+                            title="Đóng Co-Pilot"
+                          >
+                            <X size={16} />
+                          </button>
+                        </div>
+
+                        {/* Tầng 2: Vùng hội thoại & thay đổi */}
+                        <div className={styles.coPilotSideBody}>
+                          {undoSnapshot && (
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '8px',
+                                padding: '7px 10px',
+                                borderRadius: '10px',
+                                background: '#F0FDF4',
+                                border: '1px solid #BBF7D0',
+                                fontSize: '11.5px',
+                                color: '#166534',
+                              }}
+                            >
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontWeight: 600 }}>
+                                <CheckCircle2 size={13} color="#16A34A" />
+                                Đã cập nhật lịch
+                              </span>
+                              <button
+                                type="button"
+                                onClick={handleUndoReplan}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  background: '#FFFFFF',
+                                  border: '1px solid #86EFAC',
+                                  borderRadius: '7px',
+                                  color: '#15803D',
+                                  fontWeight: 600,
+                                  fontSize: '11px',
+                                  padding: '3px 8px',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <RotateCcw size={11} />
+                                Hoàn tác
+                              </button>
+                            </div>
+                          )}
+
+                          {coPilotReply ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                              <div
+                                style={{
+                                  background: '#F8FAFC',
+                                  border: '1px solid #E2E8F0',
+                                  borderRadius: '12px',
+                                  padding: '10px 12px',
+                                  fontSize: '12.5px',
+                                  lineHeight: 1.5,
+                                  color: '#1E293B',
+                                }}
+                              >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700, color: '#0284C7' }}>
+                                    <Sparkles size={11} />
+                                    VISTA Co-Pilot
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setCoPilotReply(null);
+                                      setCoPilotInsiderTip(null);
+                                      setCoPilotProactive(null);
+                                      setCoPilotSuggestions([]);
+                                    }}
+                                    style={{ background: 'none', border: 'none', color: '#94A3B8', cursor: 'pointer', padding: '2px', display: 'inline-flex' }}
+                                    title="Xóa phản hồi"
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                </div>
+                                <div>{coPilotReply}</div>
+                              </div>
+
+                              {coPilotInsiderTip && (
+                                <div
+                                  style={{
+                                    background: '#F8FAFC',
+                                    border: '1px solid #E2E8F0',
+                                    borderRadius: '12px',
+                                    padding: '9px 11px',
+                                    fontSize: '12px',
+                                    color: '#334155',
+                                    lineHeight: 1.45,
+                                  }}
+                                >
+                                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontWeight: 700, color: '#0F172A', marginBottom: '3px', fontSize: '11.5px' }}>
+                                    <Lightbulb size={12} color="#0284C7" />
+                                    Gợi ý địa phương
+                                  </div>
+                                  <div>{coPilotInsiderTip}</div>
+                                </div>
+                              )}
+
+                              {coPilotProactive && (
+                                <div
+                                  style={{
+                                    background: '#F0F9FF',
+                                    border: '1px solid #BAE6FD',
+                                    borderRadius: '12px',
+                                    padding: '8px 11px',
+                                    fontSize: '11.5px',
+                                    color: '#0369A1',
+                                    lineHeight: 1.4,
+                                    display: 'flex',
+                                    alignItems: 'flex-start',
+                                    gap: '6px',
+                                  }}
+                                >
+                                  <Compass size={13} style={{ flexShrink: 0, marginTop: '2px' }} />
+                                  <span>{coPilotProactive}</span>
+                                </div>
+                              )}
+
+                              {coPilotSuggestions.length > 0 && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                  <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748B' }}>
+                                    Đề xuất thêm vào Ngày {activeDay}
+                                  </span>
+                                  {coPilotSuggestions.map((sug) => (
+                                    <div
+                                      key={sug.name}
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        gap: '8px',
+                                        padding: '8px 10px',
+                                        borderRadius: '10px',
+                                        border: '1px solid #E2E8F0',
+                                        background: '#FFFFFF',
+                                      }}
+                                    >
+                                      <div style={{ minWidth: 0 }}>
+                                        <div style={{ fontSize: '12px', fontWeight: 700, color: '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                          {sug.name}
+                                        </div>
+                                        <div style={{ fontSize: '11px', color: '#64748B' }}>
+                                          {sug.category} · {sug.priceMin ? `${new Intl.NumberFormat('vi-VN').format(sug.priceMin)}đ` : 'Miễn phí'}
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleAddSuggestionToDay(sug, activeDay)}
+                                        style={{
+                                          flexShrink: 0,
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: '4px',
+                                          padding: '4px 8px',
+                                          borderRadius: '7px',
+                                          border: '1px solid #0284C7',
+                                          background: '#FFFFFF',
+                                          color: '#0284C7',
+                                          fontSize: '11px',
+                                          fontWeight: 600,
+                                          cursor: 'pointer',
+                                        }}
+                                      >
+                                        <PlusCircle size={12} />
+                                        Thêm
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div
+                              style={{
+                                background: 'linear-gradient(180deg, #F8FAFC 0%, #FFFFFF 100%)',
+                                border: '1px solid #E2E8F0',
+                                borderRadius: '12px',
+                                padding: '12px',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '8px',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 700, color: '#0F172A' }}>
+                                <Compass size={14} color="#0284C7" />
+                                <span>
+                                  {selectedAct ? `Đang chọn: ${selectedAct.title}` : `Sẵn sàng tinh chỉnh Ngày ${activeDay}`}
+                                </span>
+                              </div>
+                              <p style={{ margin: 0, fontSize: '12px', color: '#64748B', lineHeight: 1.45 }}>
+                                {selectedAct
+                                  ? 'Chọn nhanh thao tác bên dưới hoặc nhập yêu cầu để đổi quán, dời giờ hay thêm điểm gần đây.'
+                                  : 'Nhập yêu cầu bằng tiếng Việt tự nhiên, lịch trình bên trái sẽ tự động cập nhật ngay.'}
+                              </p>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', color: '#475569' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                  <Clock size={12} color="#64748B" />
+                                  <span>“Ngủ nướng ngày 2, bắt đầu 09:30”</span>
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                  <Coffee size={12} color="#64748B" />
+                                  <span>“Thêm quán cafe yên tĩnh buổi chiều”</span>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Tầng 3: Gợi ý nhanh & Command Input Box hiện đại */}
+                        <div className={styles.coPilotSideFooter}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                            {smartQuickChips.map((chip) => (
+                              <button
+                                key={chip.label}
+                                type="button"
+                                disabled={isCoPilotBusy}
+                                onClick={() => handleCoPilotCommand(chip.cmd)}
+                                className={styles.coPilotActionChip}
+                              >
+                                {chip.icon}
+                                <span>{chip.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              if (coPilotInput.trim()) {
+                                handleCoPilotCommand(coPilotInput);
+                              }
+                            }}
+                            className={styles.coPilotCommandBox}
+                          >
+                            <input
+                              type="text"
+                              value={coPilotInput}
+                              onChange={(e) => setCoPilotInput(e.target.value)}
+                              disabled={isCoPilotBusy}
+                              placeholder="Nhập yêu cầu chỉnh lịch..."
+                              className={styles.coPilotCommandInput}
+                            />
+                            <button
+                              type="submit"
+                              disabled={isCoPilotBusy || !coPilotInput.trim()}
+                              className={styles.coPilotCommandSendBtn}
+                              title="Gửi yêu cầu"
+                            >
+                              {isCoPilotBusy ? <RefreshCw size={14} /> : <Send size={14} />}
+                            </button>
+                          </form>
+                        </div>
+                      </aside>
+                    );
+                  })()}
                 </div>
               )}
 
@@ -7223,183 +7507,240 @@ export default function PlannerPage() {
                     background: 'linear-gradient(135deg, #F0F8FC 0%, #FFFFFF 100%)',
                     borderRadius: '12px',
                     border: '1px solid #DDF2FC',
-                    padding: '18px 20px',
+                    padding: '13px 16px',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: '12px',
+                    gap: '9px',
                   }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <span style={{ fontSize: '16px' }}>📊</span>
-                        <strong style={{ fontSize: '14.5px', color: '#142D4E' }}>
-                          Biên độ dao động dự kiến theo thời điểm khởi hành
-                        </strong>
+                        <span style={{ width: '28px', height: '28px', borderRadius: '8px', background: '#E0F2FE', color: '#0284C7', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <BarChart3 size={15} />
+                        </span>
+                        <div>
+                          <strong style={{ fontSize: '14px', color: '#0F172A', display: 'block', lineHeight: 1.2 }}>
+                            Biên độ dao động dự kiến theo thời điểm khởi hành
+                          </strong>
+                          <span style={{ fontSize: '11.5px', color: '#64748B' }}>
+                            So sánh 3 kịch bản chi phí cho {peopleCount} khách · {daysCount} ngày
+                          </span>
+                        </div>
                       </div>
                       <span style={{
-                        fontSize: '12px',
+                        fontSize: '11.5px',
                         fontWeight: 700,
-                        color: '#0284C7',
-                        background: '#E0F2FB',
+                        color: '#0369A1',
+                        background: '#E0F2FE',
+                        border: '1px solid #BAE6FD',
                         padding: '3px 10px',
                         borderRadius: '99px',
+                        fontVariantNumeric: 'tabular-nums',
                       }}>
-                        Biên độ: ~{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.minFluctuation)}đ – {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.maxFluctuation)}đ
+                        Biên độ: {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.minFluctuation)}đ – {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.maxFluctuation)}đ
                       </span>
                     </div>
 
+                    {/* Visual Spectrum Bar */}
+                    <div style={{ height: '4px', borderRadius: '99px', background: 'linear-gradient(90deg, #10B981 0%, #0284C7 50%, #F59E0B 100%)', opacity: 0.85 }} />
+
                     {/* 3 Range Milestones */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', marginTop: '4px' }}>
-                      <div style={{ background: '#FFFFFF', padding: '12px 14px', borderRadius: '8px', border: '1px solid #E2EAF0' }}>
-                        <span style={{ fontSize: '11px', color: '#21856B', fontWeight: 700, textTransform: 'uppercase' }}>
-                          🌱 Giá tối ưu (Ngày thường / Đặt sớm)
-                        </span>
-                        <div style={{ fontSize: '17px', fontWeight: 800, color: '#21856B', margin: '3px 0 2px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
+                      <div style={{ background: '#FFFFFF', padding: '10px 12px', borderRadius: '10px', border: '1px solid #D1FAE5', boxShadow: '0 1px 4px rgba(15, 23, 42, 0.03)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', marginBottom: '4px' }}>
+                          <span style={{ fontSize: '10.5px', color: '#059669', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.02em', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                            <Sparkles size={12} /> Giá tối ưu
+                          </span>
+                          <span style={{ fontSize: '10px', fontWeight: 600, color: '#047857', background: '#ECFDF5', padding: '1px 7px', borderRadius: '99px' }}>
+                            Ngày thường
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '17px', fontWeight: 800, color: '#059669', margin: '1px 0 2px', fontVariantNumeric: 'tabular-nums' }}>
                           {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.minFluctuation)}đ
                         </div>
-                        <span style={{ fontSize: '11.5px', color: '#65758A' }}>
+                        <span style={{ fontSize: '11.5px', color: '#64748B', fontVariantNumeric: 'tabular-nums' }}>
                           ~{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.perPersonMin)}đ / người
                         </span>
                       </div>
 
-                      <div style={{ background: '#E0F2FB', padding: '12px 14px', borderRadius: '8px', border: '1px solid #0284C7' }}>
-                        <span style={{ fontSize: '11px', color: '#0284C7', fontWeight: 700, textTransform: 'uppercase' }}>
-                          🎯 Mức dự toán cơ sở (Khuyến nghị)
-                        </span>
-                        <div style={{ fontSize: '17px', fontWeight: 800, color: '#0284C7', margin: '3px 0 2px' }}>
+                      <div style={{ background: 'linear-gradient(180deg, #F0F9FF 0%, #E0F2FE 100%)', padding: '10px 12px', borderRadius: '10px', border: '1.5px solid #0284C7', boxShadow: '0 4px 12px rgba(2, 132, 199, 0.10)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', marginBottom: '4px' }}>
+                          <span style={{ fontSize: '10.5px', color: '#0369A1', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.02em', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                            <TrendingUp size={12} /> Dự toán cơ sở
+                          </span>
+                          <span style={{ fontSize: '10px', fontWeight: 700, color: '#FFFFFF', background: '#0284C7', padding: '1px 7px', borderRadius: '99px' }}>
+                            Khuyến nghị
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '18px', fontWeight: 800, color: '#0369A1', margin: '1px 0 2px', fontVariantNumeric: 'tabular-nums' }}>
                           {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.totalBaseline)}đ
                         </div>
-                        <span style={{ fontSize: '11.5px', color: '#0369A1' }}>
+                        <span style={{ fontSize: '11.5px', color: '#0369A1', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>
                           ~{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.perPersonBaseline)}đ / người
                         </span>
                       </div>
 
-                      <div style={{ background: '#FFFFFF', padding: '12px 14px', borderRadius: '8px', border: '1px solid #E2EAF0' }}>
-                        <span style={{ fontSize: '11px', color: '#B87D35', fontWeight: 700, textTransform: 'uppercase' }}>
-                          🔥 Mức cao điểm (Cuối tuần / Lễ hội)
-                        </span>
-                        <div style={{ fontSize: '17px', fontWeight: 800, color: '#B87D35', margin: '3px 0 2px' }}>
+                      <div style={{ background: '#FFFFFF', padding: '10px 12px', borderRadius: '10px', border: '1px solid #FDE68A', boxShadow: '0 1px 4px rgba(15, 23, 42, 0.03)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', marginBottom: '4px' }}>
+                          <span style={{ fontSize: '10.5px', color: '#D97706', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.02em', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                            <Flame size={12} /> Mức cao điểm
+                          </span>
+                          <span style={{ fontSize: '10px', fontWeight: 600, color: '#B45309', background: '#FFFBEB', padding: '1px 7px', borderRadius: '99px' }}>
+                            Cuối tuần / Lễ
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '17px', fontWeight: 800, color: '#D97706', margin: '1px 0 2px', fontVariantNumeric: 'tabular-nums' }}>
                           {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.maxFluctuation)}đ
                         </div>
-                        <span style={{ fontSize: '11.5px', color: '#65758A' }}>
+                        <span style={{ fontSize: '11.5px', color: '#64748B', fontVariantNumeric: 'tabular-nums' }}>
                           ~{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.perPersonMax)}đ / người
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  {/* ─── 2. KHOẢN BIẾN ĐỘNG & DỰ PHÒNG (DỮ LIỆU TỪ HỆ THỐNG & BACKEND) ─── */}
+                  {/* ─── 2. KHOẢN BIẾN ĐỘNG & DỰ PHÒNG (BENTO GRID COMPACT 4-COL) ─── */}
                   <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
-                      <h5 style={{ fontSize: '14.5px', fontWeight: 700, color: '#0F172A', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <span>⚡</span>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px', flexWrap: 'wrap' }}>
+                      <h5 style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', margin: 0, display: 'flex', alignItems: 'center', gap: '7px' }}>
+                        <span style={{ width: '22px', height: '22px', borderRadius: '6px', background: '#FEF3C7', color: '#D97706', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <Zap size={13} />
+                        </span>
                         <span>Các khoản biến động & dự phòng</span>
                       </h5>
-                      <span style={{ fontSize: '12px', color: '#64748B', fontWeight: 500 }}>
+                      <span style={{ fontSize: '11.5px', color: '#64748B', fontWeight: 500 }}>
                         Ước tính theo tuyến đi & dữ liệu từ máy chủ
                       </span>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '12px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
                       {/* 1. Phương tiện khứ hồi liên tỉnh */}
-                      <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '14px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', marginBottom: '3px' }}>
-                            ✈️ Di chuyển {originProvince} → {destination}
-                          </div>
-                          <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.4 }}>
-                            {budgetBreakdown.intercityType} · {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMinPerPerson)}đ – {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMaxPerPerson)}đ/người
+                      <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '11px', padding: '11px 13px', display: 'flex', flexDirection: 'column', gap: '5px', boxShadow: '0 1px 4px rgba(15, 23, 42, 0.03)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ width: '26px', height: '26px', borderRadius: '7px', background: '#E0F2FE', color: '#0284C7', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                            <Plane size={14} />
+                          </span>
+                          <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A', lineHeight: 1.25 }}>
+                            {originProvince} → {destination}
                           </div>
                         </div>
-                        <div style={{ fontSize: '13px', fontWeight: 700, color: '#0284C7', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', textAlign: 'right' }}>
+                        <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#0284C7', fontVariantNumeric: 'tabular-nums' }}>
                           {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMinGroup)}đ – {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMaxGroup)}đ
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#64748B', lineHeight: 1.35 }}>
+                          {budgetBreakdown.intercityType} · {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMinPerPerson)}đ–{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMaxPerPerson)}đ/người
                         </div>
                       </div>
 
                       {/* 2. Phụ thu cuối tuần / cao điểm */}
-                      <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '14px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', marginBottom: '3px' }}>
-                            🏨 Phụ thu phòng cuối tuần & cao điểm
-                          </div>
-                          <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.4 }}>
-                            Ước tính biến động +15% – 35% cho {budgetBreakdown.roomsNeeded} phòng ({budgetBreakdown.nights} đêm)
+                      <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '11px', padding: '11px 13px', display: 'flex', flexDirection: 'column', gap: '5px', boxShadow: '0 1px 4px rgba(15, 23, 42, 0.03)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ width: '26px', height: '26px', borderRadius: '7px', background: '#FEF3C7', color: '#D97706', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                            <Building2 size={14} />
+                          </span>
+                          <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A', lineHeight: 1.25 }}>
+                            Phụ thu phòng cao điểm
                           </div>
                         </div>
-                        <div style={{ fontSize: '13px', fontWeight: 700, color: '#B45309', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', textAlign: 'right' }}>
+                        <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#B45309', fontVariantNumeric: 'tabular-nums' }}>
                           +{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.weekendSurchargeMin)}đ – +{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.weekendSurchargeMax)}đ
                         </div>
+                        <div style={{ fontSize: '11px', color: '#64748B', lineHeight: 1.35 }}>
+                          +15%–35% cho {budgetBreakdown.roomsNeeded} phòng ({budgetBreakdown.nights} đêm)
+                        </div>
                       </div>
 
-                      {/* 3. Quỹ dự phòng (ưu tiên giá trị contingency_cost từ backend) */}
-                      <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '14px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', marginBottom: '3px' }}>
-                            🛡️ Quỹ dự phòng phát sinh
-                          </div>
-                          <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.4 }}>
-                            {backendBudgetMeta?.breakdown?.contingency_cost
-                              ? 'Tính theo định mức dự phòng từ API lập lịch'
-                              : 'Dự phòng 8% tổng chi phí cơ sở cho phát sinh dọc đường'}
+                      {/* 3. Quỹ dự phòng */}
+                      <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '11px', padding: '11px 13px', display: 'flex', flexDirection: 'column', gap: '5px', boxShadow: '0 1px 4px rgba(15, 23, 42, 0.03)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ width: '26px', height: '26px', borderRadius: '7px', background: '#CCFBF1', color: '#0F766E', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                            <ShieldCheck size={14} />
+                          </span>
+                          <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A', lineHeight: 1.25 }}>
+                            Quỹ dự phòng phát sinh
                           </div>
                         </div>
-                        <div style={{ fontSize: '13px', fontWeight: 700, color: '#0F766E', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', textAlign: 'right' }}>
+                        <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#0F766E', fontVariantNumeric: 'tabular-nums' }}>
                           ~{new Intl.NumberFormat('vi-VN').format(backendBudgetMeta?.breakdown?.contingency_cost || budgetBreakdown.contingencyGroup)}đ
                         </div>
+                        <div style={{ fontSize: '11px', color: '#64748B', lineHeight: 1.35 }}>
+                          {backendBudgetMeta?.breakdown?.contingency_cost
+                            ? 'Theo định mức dự phòng từ API'
+                            : 'Dự phòng 8% tổng chi phí cơ sở'}
+                        </div>
                       </div>
 
-                      {/* 4. Biên độ tổng dự toán (từ backend hoặc tổng hợp thực tế) */}
-                      <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '14px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0F172A', marginBottom: '3px' }}>
-                            📊 Biên độ chi phí tại điểm đến
-                          </div>
-                          <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.4 }}>
-                            {peopleCount} khách · {daysCount} ngày ({budgetTier === 'economy' ? 'Tiết kiệm' : budgetTier === 'luxury' ? 'Cao cấp' : 'Tiêu chuẩn'})
+                      {/* 4. Biên độ chi phí tại điểm đến */}
+                      <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '11px', padding: '11px 13px', display: 'flex', flexDirection: 'column', gap: '5px', boxShadow: '0 1px 4px rgba(15, 23, 42, 0.03)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ width: '26px', height: '26px', borderRadius: '7px', background: '#EDE9FE', color: '#6D28D9', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                            <BarChart3 size={14} />
+                          </span>
+                          <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A', lineHeight: 1.25 }}>
+                            Biên độ tại điểm đến
                           </div>
                         </div>
-                        <div style={{ fontSize: '13px', fontWeight: 700, color: '#0284C7', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', textAlign: 'right' }}>
+                        <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#0369A1', fontVariantNumeric: 'tabular-nums' }}>
                           {new Intl.NumberFormat('vi-VN').format(backendBudgetMeta?.minFluctuationVnd || budgetBreakdown.minFluctuation)}đ – {new Intl.NumberFormat('vi-VN').format(backendBudgetMeta?.maxFluctuationVnd || budgetBreakdown.maxFluctuation)}đ
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#64748B', lineHeight: 1.35 }}>
+                          {peopleCount} khách · {daysCount} ngày ({budgetTier === 'economy' ? 'Tiết kiệm' : budgetTier === 'luxury' ? 'Cao cấp' : 'Tiêu chuẩn'})
                         </div>
                       </div>
                     </div>
                   </div>
 
-                  {/* ─── 3. BẢNG ĐỐI CHIẾU GỌN: ĐÃ TÍNH VS CHƯA BAO GỒM ─── */}
-                  <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '12px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', overflow: 'hidden' }}>
-                    <div style={{ padding: '16px 18px', borderRight: '1px solid #F1F5F9' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
-                        <span style={{ width: '20px', height: '20px', borderRadius: '50%', background: '#DCFCE7', color: '#15803D', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '12px', fontWeight: 800 }}>✓</span>
-                        <strong style={{ fontSize: '13px', color: '#0F172A', letterSpacing: '0.01em' }}>Đã tính trong dự toán cơ sở</strong>
+                  {/* ─── 3. BẢNG ĐỐI CHIẾU ĐÃ TÍNH VS CHƯA BAO GỒM ─── */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '10px' }}>
+                    <div style={{ background: '#FFFFFF', border: '1px solid #D1FAE5', borderRadius: '11px', overflow: 'hidden', boxShadow: '0 1px 4px rgba(15, 23, 42, 0.03)' }}>
+                      <div style={{ padding: '9px 14px', background: '#ECFDF5', borderBottom: '1px solid #D1FAE5', display: 'flex', alignItems: 'center', gap: '7px' }}>
+                        <CheckCircle2 size={15} color="#059669" />
+                        <strong style={{ fontSize: '12.5px', color: '#065F46' }}>Đã tính trong dự toán cơ sở</strong>
                       </div>
-                      <ul style={{ margin: 0, paddingLeft: '18px', color: '#475569', fontSize: '12.5px', lineHeight: 1.7 }}>
-                        <li>Vé tham quan ({new Intl.NumberFormat('vi-VN').format(budgetBreakdown.totalActivities)}đ)</li>
-                        <li>Ăn uống {daysCount} ngày mức <strong>{budgetTier === 'economy' ? 'Tiết kiệm' : budgetTier === 'luxury' ? 'Cao cấp' : 'Tiêu chuẩn'}</strong> ({new Intl.NumberFormat('vi-VN').format(budgetBreakdown.totalDining)}đ)</li>
-                        <li>Di chuyển nội tỉnh: <strong>{budgetBreakdown.vehicleDescription}</strong> ({new Intl.NumberFormat('vi-VN').format(budgetBreakdown.totalLocalTransport)}đ)</li>
-                        <li>Lưu trú <strong>{budgetBreakdown.roomsNeeded} phòng</strong> · {budgetBreakdown.nights} đêm ({new Intl.NumberFormat('vi-VN').format(budgetBreakdown.totalLodging)}đ)</li>
-                      </ul>
+                      <div style={{ padding: '6px 14px', display: 'flex', flexDirection: 'column' }}>
+                        {[
+                          { label: 'Vé tham quan', value: `${new Intl.NumberFormat('vi-VN').format(budgetBreakdown.totalActivities)}đ` },
+                          { label: `Ăn uống ${daysCount} ngày (${budgetTier === 'economy' ? 'Tiết kiệm' : budgetTier === 'luxury' ? 'Cao cấp' : 'Tiêu chuẩn'})`, value: `${new Intl.NumberFormat('vi-VN').format(budgetBreakdown.totalDining)}đ` },
+                          { label: `Di chuyển nội tỉnh (${budgetBreakdown.vehicleDescription})`, value: `${new Intl.NumberFormat('vi-VN').format(budgetBreakdown.totalLocalTransport)}đ` },
+                          { label: `Lưu trú ${budgetBreakdown.roomsNeeded} phòng · ${budgetBreakdown.nights} đêm`, value: `${new Intl.NumberFormat('vi-VN').format(budgetBreakdown.totalLodging)}đ` },
+                        ].map((row, idx, arr) => (
+                          <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '6px 0', borderBottom: idx < arr.length - 1 ? '1px solid #F1F5F9' : 'none', fontSize: '12px' }}>
+                            <span style={{ color: '#475569' }}>{row.label}</span>
+                            <strong style={{ color: '#0F172A', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{row.value}</strong>
+                          </div>
+                        ))}
+                      </div>
                     </div>
 
-                    <div style={{ padding: '16px 18px', background: '#FAFBFC' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
-                        <span style={{ width: '20px', height: '20px', borderRadius: '50%', background: '#FEE2E2', color: '#B91C1C', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: 800 }}>✕</span>
-                        <strong style={{ fontSize: '13px', color: '#0F172A', letterSpacing: '0.01em' }}>Chưa gồm trong dự toán cơ sở</strong>
+                    <div style={{ background: '#FFFFFF', border: '1px solid #FED7AA', borderRadius: '11px', overflow: 'hidden', boxShadow: '0 1px 4px rgba(15, 23, 42, 0.03)' }}>
+                      <div style={{ padding: '9px 14px', background: '#FFF7ED', borderBottom: '1px solid #FED7AA', display: 'flex', alignItems: 'center', gap: '7px' }}>
+                        <PlusCircle size={15} color="#EA580C" />
+                        <strong style={{ fontSize: '12.5px', color: '#9A3412' }}>Chưa gồm trong dự toán cơ sở</strong>
                       </div>
-                      <ul style={{ margin: 0, paddingLeft: '18px', color: '#475569', fontSize: '12.5px', lineHeight: 1.7 }}>
-                        <li>Vé khứ hồi {originProvince} → {destination} ({budgetBreakdown.intercityType})</li>
-                        <li>Quỹ dự phòng phát sinh (~{new Intl.NumberFormat('vi-VN').format(backendBudgetMeta?.breakdown?.contingency_cost || budgetBreakdown.contingencyGroup)}đ)</li>
-                        <li>Phụ thu cuối tuần / phòng đơn theo nhu cầu thực tế</li>
-                        <li>Mua sắm quà tặng & chi tiêu cá nhân ngoài lịch trình</li>
-                      </ul>
+                      <div style={{ padding: '6px 14px', display: 'flex', flexDirection: 'column' }}>
+                        {[
+                          { label: `Vé khứ hồi ${originProvince} → ${destination}`, tag: budgetBreakdown.intercityType },
+                          { label: 'Quỹ dự phòng phát sinh', tag: `~${new Intl.NumberFormat('vi-VN').format(backendBudgetMeta?.breakdown?.contingency_cost || budgetBreakdown.contingencyGroup)}đ` },
+                          { label: 'Phụ thu cuối tuần / phòng đơn', tag: 'Theo thực tế' },
+                          { label: 'Mua sắm quà tặng & chi tiêu cá nhân', tag: 'Tự túc' },
+                        ].map((row, idx, arr) => (
+                          <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '6px 0', borderBottom: idx < arr.length - 1 ? '1px solid #F1F5F9' : 'none', fontSize: '12px' }}>
+                            <span style={{ color: '#475569' }}>{row.label}</span>
+                            <span style={{ fontSize: '11px', fontWeight: 600, color: '#9A3412', background: '#FFF7ED', padding: '2px 8px', borderRadius: '99px', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{row.tag}</span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </div>
 
                   {/* ─── 4. GIẢ ĐỊNH & LƯU Ý THỰC TẾ TỪ BACKEND (CHỈ HIỆN KHI API TRẢ VỀ) ─── */}
                   {((backendBudgetMeta?.assumptions && backendBudgetMeta.assumptions.length > 0) ||
                     (backendBudgetMeta?.warnings && backendBudgetMeta.warnings.length > 0)) && (
-                    <div style={{ background: '#F0F9FF', border: '1px solid #BAE6FD', borderRadius: '10px', padding: '12px 16px', display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
-                      <span style={{ fontSize: '16px', lineHeight: 1.4 }}>ℹ️</span>
-                      <div style={{ fontSize: '12.5px', color: '#0C4A6E', lineHeight: 1.55 }}>
-                        <strong style={{ display: 'block', marginBottom: '4px' }}>Ghi chú tính toán từ hệ thống:</strong>
+                    <div style={{ background: '#F0F9FF', border: '1px solid #BAE6FD', borderRadius: '10px', padding: '10px 14px', display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
+                      <span style={{ width: '24px', height: '24px', borderRadius: '6px', background: '#E0F2FE', color: '#0284C7', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginTop: '1px' }}>
+                        <Info size={14} />
+                      </span>
+                      <div style={{ fontSize: '12px', color: '#0C4A6E', lineHeight: 1.45 }}>
+                        <strong style={{ display: 'block', marginBottom: '2px', fontSize: '12.5px' }}>Ghi chú tính toán từ hệ thống</strong>
                         <ul style={{ margin: 0, paddingLeft: '16px' }}>
                           {backendBudgetMeta.assumptions?.map((note, idx) => (
                             <li key={`as-${idx}`}>{note}</li>
@@ -7651,32 +7992,148 @@ export default function PlannerPage() {
         </div>
       )}
 
+      {/* 2B. USER-FRIENDLY TRIP CREATED SUCCESS MODAL */}
+      {createdTripSuccessInfo && (
+        <div className={styles.overlayBackdrop} onClick={() => setCreatedTripSuccessInfo(null)}>
+          <div
+            className={styles.modalBox}
+            style={{ maxWidth: '440px', textAlign: 'center', padding: '26px 24px 22px' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '12px' }}>
+              <span
+                style={{
+                  width: '48px',
+                  height: '48px',
+                  borderRadius: '999px',
+                  background: '#ECFDF5',
+                  border: '1px solid #A7F3D0',
+                  color: '#059669',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <CheckCircle2 size={26} />
+              </span>
+            </div>
+            <h3 style={{ margin: '0 0 8px', fontSize: '18px', fontWeight: 700, color: '#0F172A' }}>
+              Tạo chuyến đi thành công!
+            </h3>
+            <p style={{ margin: '0 0 16px', fontSize: '13.5px', lineHeight: 1.55, color: '#475569' }}>
+              Chuyến đi <strong>“{createdTripSuccessInfo.title}”</strong> ({createdTripSuccessInfo.days} ngày ·{' '}
+              {createdTripSuccessInfo.activitiesCount} hoạt động tại {createdTripSuccessInfo.destination}) đã được lưu
+              vào danh sách của bạn. Bạn có thể mời bạn bè và quản lý quỹ chi tiêu nhóm ngay bây giờ.
+            </p>
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={styles.btnSecondary}
+                onClick={() => setCreatedTripSuccessInfo(null)}
+              >
+                Ở lại lịch trình
+              </button>
+              <button
+                type="button"
+                className={styles.btnCreateTripPrimary}
+                onClick={() => {
+                  const targetId = createdTripSuccessInfo.id;
+                  setCreatedTripSuccessInfo(null);
+                  router.push(`/trips/${targetId}`);
+                }}
+              >
+                Mở chuyến đi ngay →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 3. BUDGET DETAILS MODAL */}
       {showBudgetModal && (
         <div className={styles.overlayBackdrop} onClick={() => setShowBudgetModal(false)}>
-          <div className={styles.modalBox} style={{ maxWidth: '680px', maxHeight: '90vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
-            <div className={styles.modalHeader}>
-              <div>
-                <h3 className={styles.modalTitle}>Dự toán chi phí & Phân tích khoản dao động</h3>
-                <span style={{ fontSize: '12px', color: '#64748B' }}>
-                  Điểm đến: {destination} · {daysCount} ngày {budgetBreakdown.nights} đêm · Đoàn {budgetBreakdown.count} người ({budgetBreakdown.roomsNeeded} phòng đôi)
-                </span>
+          <div
+            className={styles.modalBox}
+            style={{
+              maxWidth: '880px',
+              width: '94vw',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              borderRadius: '18px',
+              border: '1px solid rgba(56, 189, 248, 0.35)',
+              boxShadow: '0 24px 60px rgba(12, 74, 110, 0.22)',
+              background: '#F8FBFF',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Luminous Tech-Blue Header */}
+            <div
+              style={{
+                background: 'linear-gradient(135deg, #0C4A6E 0%, #0284C7 58%, #38BDF8 100%)',
+                padding: '16px 22px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '14px',
+                color: '#FFFFFF',
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                  <span style={{ fontSize: '10.5px', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', background: 'rgba(255,255,255,0.18)', border: '1px solid rgba(255,255,255,0.28)', padding: '2px 8px', borderRadius: '99px' }}>
+                    VISTA Smart Budget
+                  </span>
+                  <span style={{ fontSize: '11.5px', color: 'rgba(224, 242, 254, 0.92)' }}>
+                    {destination} · {daysCount}N{budgetBreakdown.nights}Đ · {budgetBreakdown.count} người ({budgetBreakdown.roomsNeeded} phòng đôi)
+                  </span>
+                </div>
+                <h3 style={{ fontSize: '18px', fontWeight: 800, margin: 0, letterSpacing: '-0.01em', color: '#FFFFFF' }}>
+                  Chi tiết dự toán & Phân tích biến động
+                </h3>
               </div>
-              <button
-                type="button"
-                className={styles.modalCloseBtn}
-                onClick={() => setShowBudgetModal(false)}
-              >
-                ✕
-              </button>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexShrink: 0 }}>
+                <div style={{ background: 'rgba(255, 255, 255, 0.14)', backdropFilter: 'blur(8px)', border: '1px solid rgba(255, 255, 255, 0.28)', borderRadius: '12px', padding: '6px 14px', textAlign: 'right' }}>
+                  <div style={{ fontSize: '10px', color: '#E0F2FE', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.04em' }}>
+                    Tổng cơ sở
+                  </div>
+                  <div style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF', fontVariantNumeric: 'tabular-nums', lineHeight: 1.15 }}>
+                    {new Intl.NumberFormat('vi-VN').format(totalEstimatedCost)}đ
+                  </div>
+                  <div style={{ fontSize: '10.5px', color: '#BAE6FD', fontVariantNumeric: 'tabular-nums' }}>
+                    ~{new Intl.NumberFormat('vi-VN').format(perPersonCost)}đ / người
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowBudgetModal(false)}
+                  style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '10px',
+                    border: '1px solid rgba(255,255,255,0.28)',
+                    background: 'rgba(255,255,255,0.14)',
+                    color: '#FFFFFF',
+                    cursor: 'pointer',
+                    fontSize: '14px',
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
             </div>
 
-            <div className={styles.modalBody}>
-              {/* Section 1: Base On-Site Budget */}
-              <div style={{ marginBottom: '16px' }}>
-                <div className={styles.budgetModalSectionHead}>
-                  <span style={{ fontSize: '13px', fontWeight: '700', color: '#1E293B' }}>
-                    1. Chi phí cơ sở tại điểm đến (Có thể tùy chỉnh theo thực tế)
+            <div className={styles.modalBody} style={{ padding: '16px 20px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))', gap: '16px', alignItems: 'start' }}>
+              {/* Left Column: Base On-Site Budget + Visual Proportion Bar */}
+              <div style={{ background: '#FFFFFF', border: '1px solid #DBEAFE', borderRadius: '14px', padding: '14px', boxShadow: '0 4px 16px rgba(2, 132, 199, 0.06)' }}>
+                <div className={styles.budgetModalSectionHead} style={{ marginBottom: '8px' }}>
+                  <span style={{ fontSize: '12.5px', fontWeight: '700', color: '#0F172A' }}>
+                    1. Chi phí cơ sở (nhấn Sửa để tùy chỉnh)
                   </span>
                   {budgetBreakdown.hasCustomRates && (
                     <button
@@ -7688,12 +8145,30 @@ export default function PlannerPage() {
                       }}
                     >
                       <RotateCcw size={11} strokeWidth={2.2} />
-                      <span>Khôi phục mặc định AI</span>
+                      <span>Khôi phục AI</span>
                     </button>
                   )}
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {/* Tech Segmented Cost Proportion Bar */}
+                {totalEstimatedCost > 0 && (
+                  <div style={{ marginBottom: '10px' }}>
+                    <div style={{ display: 'flex', height: '7px', borderRadius: '99px', overflow: 'hidden', gap: '2px', background: '#F1F5F9' }}>
+                      <div style={{ width: `${Math.round((budgetBreakdown.totalActivities / totalEstimatedCost) * 100)}%`, background: '#0284C7' }} title="Vé tham quan" />
+                      <div style={{ width: `${Math.round((budgetBreakdown.totalDining / totalEstimatedCost) * 100)}%`, background: '#10B981' }} title="Ăn uống" />
+                      <div style={{ width: `${Math.round((budgetBreakdown.totalLocalTransport / totalEstimatedCost) * 100)}%`, background: '#F59E0B' }} title="Di chuyển" />
+                      <div style={{ flex: 1, background: '#8B5CF6' }} title="Lưu trú" />
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginTop: '5px', fontSize: '10.5px', color: '#64748B' }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}><i style={{ width: 7, height: 7, borderRadius: '50%', background: '#0284C7', display: 'inline-block' }} />Vé {Math.round((budgetBreakdown.totalActivities / totalEstimatedCost) * 100)}%</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}><i style={{ width: 7, height: 7, borderRadius: '50%', background: '#10B981', display: 'inline-block' }} />Ăn uống {Math.round((budgetBreakdown.totalDining / totalEstimatedCost) * 100)}%</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}><i style={{ width: 7, height: 7, borderRadius: '50%', background: '#F59E0B', display: 'inline-block' }} />Đi lại {Math.round((budgetBreakdown.totalLocalTransport / totalEstimatedCost) * 100)}%</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}><i style={{ width: 7, height: 7, borderRadius: '50%', background: '#8B5CF6', display: 'inline-block' }} />Lưu trú {Math.round((budgetBreakdown.totalLodging / totalEstimatedCost) * 100)}%</span>
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                   {/* Row 1: Activities */}
                   <div className={`${styles.budgetItemCard} ${editingBudgetKey === 'activities' ? styles.budgetItemCardEditing : ''}`}>
                     <div className={styles.budgetItemTopRow}>
@@ -8032,137 +8507,82 @@ export default function PlannerPage() {
                   </div>
                 </div>
 
-                <div style={{ borderTop: '2px solid #E3EAF2', paddingTop: '10px', marginTop: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                  <div>
-                    <strong style={{ fontSize: '14.5px', color: '#14283F' }}>Tổng dự toán cơ sở:</strong>
-                    <div style={{ fontSize: '12px', color: '#0088CC', fontWeight: '600' }}>
-                      Khoảng {new Intl.NumberFormat('vi-VN').format(perPersonCost)}đ / người
-                    </div>
-                  </div>
-                  <span style={{ fontSize: '19px', fontWeight: '800', color: '#0088CC' }}>
-                    {new Intl.NumberFormat('vi-VN').format(totalEstimatedCost)}đ
-                  </span>
-                </div>
               </div>
 
-              {/* Section 2: Fluctuating / Variable Expenses (User's Core Requirement) */}
-              <div className={styles.modalFluctuationCard}>
-                <div className={styles.modalFluctuationHeader}>
-                  <div className={styles.modalFluctuationTitle}>
-                    <span>⚡ 2. Các khoản chi phí dao động thực tế</span>
-                  </div>
-                  <span className={styles.modalFluctuationBadge}>
-                    Biên độ: {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.minFluctuation)}đ – {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.maxFluctuation)}đ
+              {/* Right Column: Compact Real Variable Expenses */}
+              <div style={{ background: 'linear-gradient(180deg, #FFFFFF 0%, #F0F9FF 100%)', border: '1px solid #BAE6FD', borderRadius: '14px', padding: '14px', boxShadow: '0 4px 16px rgba(2, 132, 199, 0.06)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                    <Zap size={14} color="#0284C7" />
+                    <span>2. Khoản biến động ngoài dự toán</span>
+                  </span>
+                  <span style={{ fontSize: '11px', fontWeight: 700, color: '#0369A1', background: '#E0F2FE', border: '1px solid #BAE6FD', padding: '2px 9px', borderRadius: '99px', fontVariantNumeric: 'tabular-nums' }}>
+                    {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.minFluctuation)}đ – {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.maxFluctuation)}đ
                   </span>
                 </div>
 
-                <div className={styles.modalFluctuationList}>
-                  {/* Fluctuation Item 1: Intercity Transport */}
-                  <div className={styles.modalFluctuationItem}>
-                    <div className={styles.modalFluctuationTop}>
-                      <span className={styles.modalFluctuationName}>
-                        🚌 Phương tiện khứ hồi liên tỉnh (Chưa bao gồm trong lịch trình)
-                      </span>
-                      <span className={styles.modalFluctuationVal}>
-                        {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMinGroup)}đ – {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMaxGroup)}đ
-                      </span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {[
+                    {
+                      icon: <Plane size={15} color="#0284C7" />,
+                      bg: '#E0F2FE',
+                      title: `Khứ hồi ${originProvince} → ${destination}`,
+                      desc: `${budgetBreakdown.intercityType} · ~${new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMinPerPerson)}đ–${new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMaxPerPerson)}đ/người`,
+                      val: `${new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMinGroup)}đ – ${new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMaxGroup)}đ`,
+                      valColor: '#0284C7',
+                    },
+                    {
+                      icon: <Building2 size={15} color="#D97706" />,
+                      bg: '#FEF3C7',
+                      title: 'Phụ thu phòng cuối tuần / lễ',
+                      desc: `+15%–35% cho ${budgetBreakdown.roomsNeeded} phòng (${budgetBreakdown.nights} đêm)`,
+                      val: `+${new Intl.NumberFormat('vi-VN').format(budgetBreakdown.weekendSurchargeMin)}đ – +${new Intl.NumberFormat('vi-VN').format(budgetBreakdown.weekendSurchargeMax)}đ`,
+                      valColor: '#B45309',
+                    },
+                    {
+                      icon: <ShieldCheck size={15} color="#0F766E" />,
+                      bg: '#CCFBF1',
+                      title: 'Quỹ dự phòng phát sinh',
+                      desc: '8% tổng dự toán cơ sở cho chi phí ngoài lịch trình',
+                      val: `~${new Intl.NumberFormat('vi-VN').format(budgetBreakdown.contingencyGroup)}đ`,
+                      valColor: '#0F766E',
+                    },
+                  ].map((item, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        background: '#FFFFFF',
+                        borderRadius: '10px',
+                        border: '1px solid #E2E8F0',
+                        padding: '10px 12px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '4px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                          <span style={{ width: '26px', height: '26px', borderRadius: '7px', background: item.bg, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                            {item.icon}
+                          </span>
+                          <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#0F172A' }}>{item.title}</span>
+                        </div>
+                        <span style={{ fontSize: '12.5px', fontWeight: 800, color: item.valColor, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                          {item.val}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '11px', color: '#64748B', paddingLeft: '34px' }}>{item.desc}</div>
                     </div>
-                    <span className={styles.modalFluctuationDesc}>
-                      Gợi ý: <strong>{budgetBreakdown.intercityType}</strong> (~{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMinPerPerson)}đ – {new Intl.NumberFormat('vi-VN').format(budgetBreakdown.intercityMaxPerPerson)}đ / người khứ hồi). Mức giá phụ thuộc mạnh vào thời điểm đặt vé sớm hay muộn và khung giờ khởi hành.
-                    </span>
-                  </div>
-
-                  {/* Fluctuation Item 2: Weekend & Holiday Surcharge */}
-                  <div className={styles.modalFluctuationItem}>
-                    <div className={styles.modalFluctuationTop}>
-                      <span className={styles.modalFluctuationName}>
-                        🏨 Phụ thu phòng cuối tuần & Ngày lễ (Surcharge)
-                      </span>
-                      <span className={styles.modalFluctuationVal}>
-                        +{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.weekendSurchargeMin)}đ – +{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.weekendSurchargeMax)}đ
-                      </span>
-                    </div>
-                    <span className={styles.modalFluctuationDesc}>
-                      Các khách sạn và homestay thường áp dụng phụ thu từ +15% đến +35% vào các đêm thứ 6, thứ 7 hoặc dịp lễ lớn cho {budgetBreakdown.roomsNeeded} phòng lưu trú của đoàn.
-                    </span>
-                  </div>
-
-                  {/* Fluctuation Item 3: Specialty Upgrade */}
-                  <div className={styles.modalFluctuationItem}>
-                    <div className={styles.modalFluctuationTop}>
-                      <span className={styles.modalFluctuationName}>
-                        🍲 Nâng cấp ẩm thực đặc sản & Bữa tiệc riêng
-                      </span>
-                      <span className={styles.modalFluctuationVal}>
-                        +{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.specialtyUpgradePerPerson)}đ / người / bữa
-                      </span>
-                    </div>
-                    <span className={styles.modalFluctuationDesc}>
-                      Dành cho nhu cầu gọi thêm lẩu cá hồi/cá tầm (vùng núi cao), tiệc hải sản tươi sống (vùng biển), tiệc nướng BBQ rượu ngô hoặc thực đơn tiệc liên hoan riêng.
-                    </span>
-                  </div>
-
-                  {/* Fluctuation Item 4: Optional High-Ticket Activities */}
-                  <div className={styles.modalFluctuationItem}>
-                    <div className={styles.modalFluctuationTop}>
-                      <span className={styles.modalFluctuationName}>
-                        🚠 Vé trải nghiệm cao cấp tự chọn (Fansipan / Dù lượn / Ca nô)
-                      </span>
-                      <span className={styles.modalFluctuationVal}>
-                        150.000đ – 850.000đ / người
-                      </span>
-                    </div>
-                    <span className={styles.modalFluctuationDesc}>
-                      Tùy thuộc vào việc các thành viên trong nhóm có nhu cầu đi Cáp treo Fansipan, bay dù lượn ngắm thung lũng, tour ca nô lặn biển hay thuê trang phục dân tộc check-in.
-                    </span>
-                  </div>
-
-                  {/* Fluctuation Item 5: Contingency */}
-                  <div className={styles.modalFluctuationItem}>
-                    <div className={styles.modalFluctuationTop}>
-                      <span className={styles.modalFluctuationName}>
-                        🛍️ Quỹ dự phòng phát sinh & Quà lưu niệm
-                      </span>
-                      <span className={styles.modalFluctuationVal}>
-                        ~{new Intl.NumberFormat('vi-VN').format(budgetBreakdown.contingencyGroup)}đ (8% dự toán)
-                      </span>
-                    </div>
-                    <span className={styles.modalFluctuationDesc}>
-                      Khuyến nghị chuẩn bị quỹ phát sinh dự phòng cho các chi phí ngoài lịch trình như cà phê giải khát, quà bánh địa phương, tiền tips và thuốc men sơ cứu.
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 3: Scope Transparency Grid */}
-              <div className={styles.modalScopeGrid}>
-                <div className={`${styles.modalScopeCol} ${styles.modalScopeIncluded}`}>
-                  <span className={styles.modalScopeTitle} style={{ color: '#047857' }}>
-                    ✓ ĐÃ BAO GỒM TRONG DỰ TOÁN
-                  </span>
-                  <ul style={{ margin: 0, paddingLeft: '16px', color: '#065F46', lineHeight: 1.5 }}>
-                    <li>Vé vào cửa các điểm tham quan theo lịch trình</li>
-                    <li>Chi phí ăn uống 3 bữa/ngày theo chuẩn {budgetTier}</li>
-                    <li>Xe di chuyển nội tỉnh ({budgetBreakdown.vehicleDescription})</li>
-                    <li>Khách sạn {budgetBreakdown.roomsNeeded} phòng đôi ({budgetBreakdown.nights} đêm)</li>
-                  </ul>
+                  ))}
                 </div>
 
-                <div className={`${styles.modalScopeCol} ${styles.modalScopeExcluded}`}>
-                  <span className={styles.modalScopeTitle} style={{ color: '#B91C1C' }}>
-                    ✕ CHƯA BAO GỒM (DAO ĐỘNG RIÊNG)
-                  </span>
-                  <ul style={{ margin: 0, paddingLeft: '16px', color: '#991B1B', lineHeight: 1.5 }}>
-                    <li>Vé máy bay / xe khách khứ hồi từ tỉnh nhà đến {destination}</li>
-                    <li>Chi tiêu cá nhân, đồ uống ngoài thực đơn và quà biếu</li>
-                    <li>Phụ thu phòng đơn nếu ở 1 mình/phòng</li>
-                    <li>Phụ thu dịp cao điểm lễ Tết nếu trùng ngày</li>
-                  </ul>
+                <div style={{ background: '#EFF6FF', border: '1px dashed #93C5FD', borderRadius: '9px', padding: '8px 10px', fontSize: '11px', color: '#1E40AF', lineHeight: 1.4 }}>
+                  Số liệu tính theo tuyến đi & định mức hiện tại; có thể chỉnh sửa trực tiếp từng mục ở cột bên trái.
                 </div>
               </div>
             </div>
 
-            <div className={styles.modalFooter}>
+            <div className={styles.modalFooter} style={{ padding: '10px 20px', background: '#FFFFFF', borderTop: '1px solid #E2E8F0' }}>
               <button
                 type="button"
                 className={styles.btnCreateTripPrimary}

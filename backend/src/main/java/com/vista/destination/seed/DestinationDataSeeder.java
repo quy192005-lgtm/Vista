@@ -25,6 +25,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 @Component
 @Profile({"dev", "demo"})
@@ -46,7 +47,16 @@ public class DestinationDataSeeder implements CommandLineRunner {
   }
 
   @Override
+  @Transactional
   public void run(String... args) {
+    long existingCount = destinationRepository.count();
+    if (existingCount > 0) {
+      log.info(
+          "Destinations table already contains {} rows. Skipping CSV seed to preserve admin edits/deletes.",
+          existingCount);
+      return;
+    }
+
     log.info("Checking destination seed data...");
 
     Resource resource = new ClassPathResource("db/seed/demo_destinations_seed.csv");
@@ -159,13 +169,8 @@ public class DestinationDataSeeder implements CommandLineRunner {
           destination.addImage(imageRef, name, 0);
         }
 
-        try {
-          destinationRepository.save(destination);
-          insertedCount++;
-        } catch (Exception rowEx) {
-          log.debug("Skipping destination '{}': {}", name, rowEx.getMessage());
-          skippedCount++;
-        }
+        destinationRepository.save(destination);
+        insertedCount++;
       }
 
       log.info(

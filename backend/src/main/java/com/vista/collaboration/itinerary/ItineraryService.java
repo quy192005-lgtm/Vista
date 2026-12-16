@@ -20,7 +20,12 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -103,9 +108,23 @@ public class ItineraryService {
   @Transactional(readOnly = true)
   public List<ItineraryDayResponse> getDays(UUID tripId, UUID userId) {
     tripAccessService.requireMember(tripId, userId);
-    return dayRepository.findByTripIdOrderByDayNumberAsc(tripId).stream()
-        .map(ItineraryDayResponse::from)
-        .toList();
+    List<ItineraryDay> days = dayRepository.findByTripIdOrderByDayNumberAsc(tripId);
+    Map<UUID, Destination> destinationsById = Map.of();
+    if (destinationRepository != null && !days.isEmpty()) {
+      Set<UUID> destIds =
+          days.stream()
+              .flatMap(d -> d.getItems().stream())
+              .map(ItineraryItem::getDestinationId)
+              .filter(Objects::nonNull)
+              .collect(Collectors.toSet());
+      if (!destIds.isEmpty()) {
+        destinationsById =
+            destinationRepository.findAllById(destIds).stream()
+                .collect(Collectors.toMap(Destination::getId, Function.identity(), (a, b) -> a));
+      }
+    }
+    Map<UUID, Destination> finalMap = destinationsById;
+    return days.stream().map(d -> ItineraryDayResponse.from(d, finalMap)).toList();
   }
 
   // -- Itinerary Items ---------------------------------------------------

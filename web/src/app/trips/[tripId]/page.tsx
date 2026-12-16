@@ -17,6 +17,11 @@ import {
   toIsoDateOffset,
 } from '@/utils/itinerarySeed';
 import {
+  formatActivityCostLabel,
+  resolveActivityCostVnd,
+  resolveActivityTimeBounds,
+} from '@/utils/plannerToTripMapper';
+import {
   validateAndParseTripDates,
   getTripDayMeta,
   getThemeForDay,
@@ -76,17 +81,22 @@ import styles from './tripDetail.module.css';
 
 interface ActivityItem {
   id: string;
+  destinationId?: string;
   timeSlot?: string;
   timeRange?: string;
   title: string;
   description?: string;
   location?: string;
   costVnd?: number;
+  costStatus?: string;
   costLabel?: string;
   category?: string;
   image?: string;
+  photoUrl?: string;
   tips?: string;
   sortOrder?: number;
+  latitude?: number;
+  longitude?: number;
   hasTimeOverlap?: boolean;
   overlapWith?: string;
 }
@@ -1428,32 +1438,56 @@ export default function TripDetailPage() {
         if (Array.isArray(serverItineraryDays) && serverItineraryDays.length > 0) {
           mappedDays = serverItineraryDays.map((d: any) => {
             const cachedDay = persistedDayByNum.get(d.dayNumber);
+            const cachedActs = cachedDay?.activities || [];
             return {
               id: d.id,
               dayNumber: d.dayNumber,
               dateStr: d.tripDate ? d.tripDate.split('-').reverse().join('/') : undefined,
               title: d.title || cachedDay?.title || `Ngày ${d.dayNumber}`,
-              activities: (d.items || []).map((item: any) => {
-                const cached = persistedActById.get(item.id);
+              activities: (d.items || []).map((item: any, idx: number) => {
+                const itemOrder = item.sortOrder ?? (idx + 1);
+                const cached =
+                  persistedActById.get(item.id) ||
+                  (item.destinationId ? cachedActs.find((pa) => pa.destinationId === item.destinationId) : undefined) ||
+                  cachedActs.find((pa) => pa.sortOrder === itemOrder) ||
+                  cachedActs[idx];
                 const stopTitle = item.customStopName || item.destinationName || cached?.title || 'Điểm dừng';
-                const stopCategory = item.category || cached?.category || 'Địa điểm';
-                const resolvedCostVnd = item.costVnd ?? cached?.costVnd ?? 0;
-                const resolvedCostLabel = item.costVnd
-                  ? `${item.costVnd.toLocaleString('vi-VN')}₫`
-                  : (cached?.costLabel || (resolvedCostVnd ? `${resolvedCostVnd.toLocaleString('vi-VN')}₫` : 'Miễn phí'));
+                const stopCategory = item.category || item.destinationCategory || cached?.category || 'Địa điểm';
+                const rawCostVnd =
+                  item.costVnd !== undefined && item.costVnd !== null
+                    ? Number(item.costVnd)
+                    : item.destinationPriceMin !== undefined && item.destinationPriceMin !== null
+                      ? Number(item.destinationPriceMin)
+                      : cached?.costStatus === 'UNVERIFIED'
+                        ? null
+                        : typeof cached?.costVnd === 'number'
+                          ? cached.costVnd
+                          : null;
+                const resolvedCostVnd = rawCostVnd ?? 0;
+                const resolvedCostLabel = formatActivityCostLabel(rawCostVnd, undefined, cached?.costLabel);
+                const resolvedImage =
+                  (item.destinationImageUrl || '').trim() ||
+                  (item.photoUrl || '').trim() ||
+                  (cached?.photoUrl || '').trim() ||
+                  (cached?.image || '').trim();
                 return {
                   id: item.id,
+                  destinationId: item.destinationId || cached?.destinationId,
                   timeSlot: item.startTime ? `${item.startTime.slice(0, 5)}${item.endTime ? ` – ${item.endTime.slice(0, 5)}` : ''}` : cached?.timeSlot,
                   timeRange: item.startTime ? `${item.startTime.slice(0, 5)}${item.endTime ? ` – ${item.endTime.slice(0, 5)}` : ''}` : cached?.timeRange,
                   title: stopTitle,
                   description: item.note || cached?.description || '',
                   location: item.location || item.destinationName || cached?.location || dest,
                   costVnd: resolvedCostVnd,
+                  costStatus: rawCostVnd === null ? 'UNVERIFIED' : rawCostVnd === 0 ? 'FREE' : 'VERIFIED',
                   costLabel: resolvedCostLabel,
                   category: stopCategory,
-                  image: cached?.image || resolveStopImage({ title: stopTitle, category: stopCategory }),
+                  image: resolvedImage,
+                  photoUrl: resolvedImage || undefined,
                   tips: cached?.tips,
                   sortOrder: item.sortOrder,
+                  latitude: item.latitude ?? cached?.latitude,
+                  longitude: item.longitude ?? cached?.longitude,
                 };
               }).sort((a: any, b: any) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
             };
@@ -1464,26 +1498,60 @@ export default function TripDetailPage() {
         let fullItinDays: DayPlanItem[] = [];
         if (serverFullItinerary && Array.isArray(serverFullItinerary.days) && serverFullItinerary.days.length > 0) {
           fullItinDays = serverFullItinerary.days.map((d: any) => {
+            const cachedDay = persistedDayByNum.get(d.dayNumber);
+            const cachedActs = cachedDay?.activities || [];
             return {
               id: d.id,
               dayNumber: d.dayNumber,
               dateStr: d.tripDate ? d.tripDate.split('-').reverse().join('/') : undefined,
-              title: `Ngày ${d.dayNumber} — ${dest}`,
+              title: cachedDay?.title || `Ngày ${d.dayNumber} — ${dest}`,
               activities: (d.activities || []).map((item: any, idx: number) => {
-                const stopTitle = item.customStopName || item.destinationName || 'Điểm dừng';
-                const stopCategory = 'Tham quan';
+                const itemOrder = item.sortOrder ?? (idx + 1);
+                const cached =
+                  persistedActById.get(item.id) ||
+                  (item.destinationId ? cachedActs.find((pa) => pa.destinationId === item.destinationId) : undefined) ||
+                  cachedActs.find((pa) => pa.sortOrder === itemOrder) ||
+                  cachedActs[idx];
+                const stopTitle = item.customStopName || item.destinationName || cached?.title || 'Điểm dừng';
+                const stopCategory =
+                  item.category || item.destinationCategory || cached?.category || 'Tham quan';
+                const rawCostVnd =
+                  item.costVnd !== undefined && item.costVnd !== null
+                    ? Number(item.costVnd)
+                    : item.destinationPriceMin !== undefined && item.destinationPriceMin !== null
+                      ? Number(item.destinationPriceMin)
+                      : cached?.costStatus === 'UNVERIFIED'
+                        ? null
+                        : typeof cached?.costVnd === 'number'
+                          ? cached.costVnd
+                          : null;
+                const resolvedCostVnd = rawCostVnd ?? 0;
+                const resolvedCostLabel = formatActivityCostLabel(rawCostVnd, undefined, cached?.costLabel);
+                const resolvedImage =
+                  (item.destinationImageUrl || '').trim() ||
+                  (item.photoUrl || '').trim() ||
+                  (cached?.photoUrl || '').trim() ||
+                  (cached?.image || '').trim();
+                const timeRangeStr = item.startTime
+                  ? `${item.startTime.slice(0, 5)}${item.endTime ? ` – ${item.endTime.slice(0, 5)}` : ''}`
+                  : cached?.timeRange;
                 return {
                   id: item.id || `act-${d.dayNumber}-${idx + 1}`,
-                  timeSlot: item.startTime ? `${item.startTime.slice(0, 5)}${item.endTime ? ` – ${item.endTime.slice(0, 5)}` : ''}` : undefined,
-                  timeRange: item.startTime ? `${item.startTime.slice(0, 5)}${item.endTime ? ` – ${item.endTime.slice(0, 5)}` : ''}` : undefined,
+                  destinationId: item.destinationId || cached?.destinationId,
+                  timeSlot: timeRangeStr || cached?.timeSlot,
+                  timeRange: timeRangeStr,
                   title: stopTitle,
-                  description: item.note || '',
-                  location: item.destinationName || dest,
-                  costVnd: 0,
-                  costLabel: 'Miễn phí',
+                  description: item.note || cached?.description || '',
+                  location: item.destinationName || cached?.location || dest,
+                  costVnd: resolvedCostVnd,
+                  costStatus: rawCostVnd === null ? 'UNVERIFIED' : rawCostVnd === 0 ? 'FREE' : 'VERIFIED',
+                  costLabel: resolvedCostLabel,
                   category: stopCategory,
-                  image: resolveStopImage({ title: stopTitle, category: stopCategory }),
-                  sortOrder: item.sortOrder ?? (idx + 1),
+                  image: resolvedImage,
+                  photoUrl: resolvedImage || undefined,
+                  sortOrder: itemOrder,
+                  latitude: item.latitude ?? cached?.latitude,
+                  longitude: item.longitude ?? cached?.longitude,
                 };
               }).sort((a: any, b: any) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
             };
@@ -1511,19 +1579,24 @@ export default function TripDetailPage() {
                   activities: (d.activities || []).map((a: any, idx: number) => {
                     const stopTitle = a.title;
                     const stopCategory = a.category || 'Tham quan';
+                    const { timeRangeLabel } = resolveActivityTimeBounds(a.timeRange, a.timeSlot);
+                    const rawCostVnd = resolveActivityCostVnd(a);
+                    const resolvedImage = (a.photoUrl || '').trim();
                     return {
                       id: a.id || `act-${d.dayNumber}-${idx + 1}`,
-                      timeSlot: a.timeSlot === 'MORNING' ? '08:00 – 11:30' : a.timeSlot === 'AFTERNOON' ? '14:00 – 17:00' : '19:00 – 21:30',
-                      timeRange: a.timeRange || (a.timeSlot === 'MORNING' ? '08:00 – 11:30' : a.timeSlot === 'AFTERNOON' ? '14:00 – 17:00' : '19:00 – 21:30'),
+                      destinationId: a.destinationId,
+                      timeSlot: timeRangeLabel,
+                      timeRange: a.timeRange || timeRangeLabel,
                       title: stopTitle,
                       description: a.description || '',
                       location: a.location || dest,
-                      costVnd: a.costVnd || 0,
-                      costLabel: a.costLabel || (a.costVnd ? `${a.costVnd.toLocaleString('vi-VN')}₫` : 'Miễn phí'),
+                      costVnd: rawCostVnd ?? 0,
+                      costStatus: rawCostVnd === null ? 'UNVERIFIED' : rawCostVnd === 0 ? 'FREE' : 'VERIFIED',
+                      costLabel: formatActivityCostLabel(rawCostVnd, a.costLabel, a.priceLabel),
                       category: stopCategory,
-                      image: a.photoUrl || resolveStopImage({ title: stopTitle, category: stopCategory }),
+                      image: resolvedImage,
                       sortOrder: idx + 1,
-                      photoUrl: a.photoUrl,
+                      photoUrl: resolvedImage || undefined,
                       latitude: a.latitude,
                       longitude: a.longitude,
                     };
@@ -2364,7 +2437,7 @@ export default function TripDetailPage() {
           (m) => typeof m === 'object' && m?.email?.trim().toLowerCase() === email
         )
       );
-    if (isAlreadyMember || email.includes('vananh') || email.includes('minhtuan')) {
+    if (isAlreadyMember) {
       setInviteError('❌ Lỗi HTTP 409 Conflict: Người dùng với email này đã là thành viên trong chuyến đi!');
       return;
     }
@@ -6457,7 +6530,7 @@ export default function TripDetailPage() {
                     }}
                   />
                   <span style={{ display: 'block', marginTop: '6px', fontSize: '12px', color: '#94A3B8' }}>
-                    💡 Thử nhập email trùng thành viên (ví dụ: vananh@... hoặc minhtuan@...) để kiểm tra HTTP 409 Conflict.
+                    Nhập email người nhận để phát hành mã lời mời và gửi thông báo trực tiếp.
                   </span>
                 </div>
 

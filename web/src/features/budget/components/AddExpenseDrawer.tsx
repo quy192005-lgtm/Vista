@@ -1,19 +1,19 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Utensils,
   Building2,
   Car,
   Ticket,
   ShoppingBag,
-  ScanLine,
   Users,
   User,
-  Sparkles,
   X,
-  CheckCircle2,
   RotateCcw,
+  ImagePlus,
+  Eye,
+  Trash2,
 } from 'lucide-react';
 import type { CreateExpensePayload, TripMember } from '../types';
 import styles from '../treasury.module.css';
@@ -74,13 +74,35 @@ export function AddExpenseDrawer({
   });
   const [exactShares, setExactShares] = useState<Record<string, string>>({});
 
-  // OCR state
-  const [isOcrScanning, setIsOcrScanning] = useState(false);
-  const [ocrSuccessMsg, setOcrSuccessMsg] = useState<string | null>(null);
+  // Receipt image attachment state
+  const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
+  const [receiptFileName, setReceiptFileName] = useState<string>('');
+  const [isUploadingReceipt, setIsUploadingReceipt] = useState(false);
+  const [showReceiptPreviewModal, setShowReceiptPreviewModal] = useState(false);
 
   // Submission state
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const isAmountComposingRef = useRef(false);
+  const composingExactUidRef = useRef<string | null>(null);
+
+  // Sync members when async trip members arrive after initial mount
+  useEffect(() => {
+    if (members.length === 0) return;
+    setSelectedParticipants((prev) => (prev.length === 0 ? members.map((m) => m.userId) : prev));
+    setWeights((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      members.forEach((m) => {
+        if (next[m.userId] === undefined) {
+          next[m.userId] = 1;
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+    setPaidBy((prev) => prev || currentUserId || members[0]?.userId || '');
+  }, [members, currentUserId]);
 
   if (!isOpen) return null;
 
@@ -97,31 +119,36 @@ export function AddExpenseDrawer({
     setRawAmount('');
   };
 
-  // Simulate AI OCR
-  const handleTriggerOcr = (fileName = 'HoaDon_BeMan.jpg') => {
-    setIsOcrScanning(true);
-    setOcrSuccessMsg(null);
+  const handleReceiptUpload = async (file: File) => {
+    setIsUploadingReceipt(true);
     setErrorMsg(null);
-
-    setTimeout(() => {
-      setIsOcrScanning(false);
-      setTitle('Hải sản Bé Mặn');
-      const formatted = new Intl.NumberFormat('vi-VN').format(1200000);
-      setRawAmount(formatted);
-      setCategory('FOOD');
-      setNote(`Quét từ: ${fileName}`);
-      setOcrSuccessMsg('Đã nhận diện: 1.200.000 ₫ (Hải sản Bé Mặn)');
-    }, 700);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch('/api/budget/receipt-upload', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.url) {
+        throw new Error(data?.error || 'Không thể tải ảnh hóa đơn lên.');
+      }
+      setReceiptUrl(String(data.url));
+      setReceiptFileName(file.name);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Lỗi tải ảnh hóa đơn.');
+    } finally {
+      setIsUploadingReceipt(false);
+    }
   };
 
   const handleAmountChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value.replace(/\D/g, '');
-    if (!val) {
-      setRawAmount('');
+    if (isAmountComposingRef.current || (e.nativeEvent as InputEvent)?.isComposing) {
+      setRawAmount(e.target.value);
       return;
     }
-    const formatted = new Intl.NumberFormat('vi-VN').format(parseInt(val, 10));
-    setRawAmount(formatted);
+    const val = e.target.value.replace(/\D/g, '');
+    setRawAmount(val);
   };
 
   const toggleParticipant = (userId: string) => {
@@ -187,6 +214,7 @@ export function AddExpenseDrawer({
       occurredAt: new Date(occurredAtDate).toISOString(),
       splitType,
       participantIds: selectedParticipants,
+      receiptUrl: receiptUrl || undefined,
     };
 
     const hasNonUniformWeights = selectedParticipants.some((uid) => (weights[uid] || 1) !== 1);
@@ -272,10 +300,29 @@ export function AddExpenseDrawer({
                 <div className={styles.giantAmountHeroBox}>
                   <div className={styles.giantAmountRow}>
                     <input
-                      type="text"
+                      type="tel"
+                      inputMode="numeric"
+                      autoComplete="off"
                       className={styles.giantAmountInput}
                       placeholder="0"
                       value={rawAmount}
+                      onFocus={() => {
+                        const digits = rawAmount.replace(/\D/g, '');
+                        if (digits !== rawAmount) setRawAmount(digits);
+                      }}
+                      onBlur={() => {
+                        const digits = rawAmount.replace(/\D/g, '');
+                        setRawAmount(
+                          digits ? new Intl.NumberFormat('vi-VN').format(parseInt(digits, 10)) : '',
+                        );
+                      }}
+                      onCompositionStart={() => {
+                        isAmountComposingRef.current = true;
+                      }}
+                      onCompositionEnd={(e) => {
+                        isAmountComposingRef.current = false;
+                        setRawAmount(e.currentTarget.value.replace(/\D/g, ''));
+                      }}
                       onChange={handleAmountChange}
                       autoFocus
                     />
@@ -332,46 +379,140 @@ export function AddExpenseDrawer({
                   </div>
                 </div>
 
-                {/* Compact AI OCR Scanner Bar */}
-                <div className={styles.compactOcrBar}>
-                  <div className={styles.ocrBarLeft}>
-                    <ScanLine size={15} color="#0284c7" />
-                    <span className={styles.ocrBarLabel}>Quét hóa đơn AI</span>
-                  </div>
-                  <div className={styles.ocrBarActions}>
-                    <button
-                      type="button"
-                      className={styles.btnTryOcrDemo}
-                      onClick={() => handleTriggerOcr()}
-                      disabled={isOcrScanning}
-                    >
-                      <Sparkles size={13} />
-                      {isOcrScanning ? 'Đang đọc...' : 'Quét bill mẫu'}
-                    </button>
-                    <label htmlFor="billFileInputCompact" className={styles.btnUploadCompact}>
-                      Tải ảnh
-                    </label>
-                    <input
-                      type="file"
-                      id="billFileInputCompact"
-                      accept="image/*"
-                      style={{ display: 'none' }}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) handleTriggerOcr(file.name);
+                {/* Ảnh hóa đơn / chứng từ */}
+                <div className={styles.formGroup}>
+                  <label className={styles.formLabel}>Ảnh hóa đơn / chứng từ (tùy chọn)</label>
+                  {receiptUrl ? (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '12px',
+                        padding: '10px 12px',
+                        borderRadius: '12px',
+                        border: '1px solid #CBD5E1',
+                        background: '#F8FAFC',
                       }}
-                    />
-                  </div>
-                </div>
-
-                {ocrSuccessMsg && (
-                  <div className={styles.ocrSuccessBanner}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <CheckCircle2 size={15} color="#16a34a" />
-                      <span>{ocrSuccessMsg}</span>
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                        <img
+                          src={receiptUrl}
+                          alt="Hóa đơn"
+                          style={{
+                            width: '48px',
+                            height: '48px',
+                            borderRadius: '8px',
+                            objectFit: 'cover',
+                            border: '1px solid #E2E8F0',
+                            flexShrink: 0,
+                            cursor: 'pointer',
+                          }}
+                          onClick={() => setShowReceiptPreviewModal(true)}
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontSize: '13px',
+                              fontWeight: 600,
+                              color: '#0F172A',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {receiptFileName || 'Hóa đơn đính kèm'}
+                          </div>
+                          <div style={{ fontSize: '11.5px', color: '#16A34A', fontWeight: 500 }}>
+                            Đã tải lên · Thành viên có thể xem
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          onClick={() => setShowReceiptPreviewModal(true)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '6px 10px',
+                            borderRadius: '8px',
+                            border: '1px solid #CBD5E1',
+                            background: '#FFFFFF',
+                            color: '#1675B9',
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <Eye size={13} />
+                          <span>Xem</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReceiptUrl(null);
+                            setReceiptFileName('');
+                          }}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: '6px 8px',
+                            borderRadius: '8px',
+                            border: '1px solid #FECACA',
+                            background: '#FEF2F2',
+                            color: '#DC2626',
+                            cursor: 'pointer',
+                          }}
+                          title="Xóa ảnh hóa đơn"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  ) : (
+                    <label
+                      htmlFor="receiptUploadInput"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '8px',
+                        padding: '12px 14px',
+                        borderRadius: '12px',
+                        border: '1.5px dashed #BAE6FD',
+                        background: '#F0F9FF',
+                        color: '#0369A1',
+                        fontSize: '13px',
+                        fontWeight: 600,
+                        cursor: isUploadingReceipt ? 'wait' : 'pointer',
+                      }}
+                    >
+                      <ImagePlus size={16} />
+                      <span>
+                        {isUploadingReceipt
+                          ? 'Đang tải ảnh hóa đơn lên...'
+                          : 'Tải ảnh hóa đơn để cả nhóm đối chiếu'}
+                      </span>
+                      <input
+                        id="receiptUploadInput"
+                        type="file"
+                        accept="image/*"
+                        style={{ display: 'none' }}
+                        disabled={isUploadingReceipt}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            void handleReceiptUpload(file);
+                            e.target.value = '';
+                          }
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
 
                 {/* Tiêu đề */}
                 <div className={styles.formGroup}>
@@ -560,14 +701,46 @@ export function AddExpenseDrawer({
                               </div>
                             ) : (
                               <input
-                                type="text"
+                                type="tel"
+                                inputMode="numeric"
+                                autoComplete="off"
                                 className={styles.exactShareInput}
                                 placeholder="0 ₫"
                                 value={exactShares[m.userId] || ''}
+                                onFocus={() => {
+                                  const current = exactShares[m.userId] || '';
+                                  const digits = current.replace(/\D/g, '');
+                                  if (digits !== current) {
+                                    setExactShares((prev) => ({ ...prev, [m.userId]: digits }));
+                                  }
+                                }}
+                                onBlur={() => {
+                                  const current = exactShares[m.userId] || '';
+                                  const digits = current.replace(/\D/g, '');
+                                  const formatted = digits
+                                    ? new Intl.NumberFormat('vi-VN').format(parseInt(digits, 10))
+                                    : '';
+                                  setExactShares((prev) => ({ ...prev, [m.userId]: formatted }));
+                                }}
+                                onCompositionStart={() => {
+                                  composingExactUidRef.current = m.userId;
+                                }}
+                                onCompositionEnd={(e) => {
+                                  composingExactUidRef.current = null;
+                                  const digits = e.currentTarget.value.replace(/\D/g, '');
+                                  setExactShares((prev) => ({ ...prev, [m.userId]: digits }));
+                                }}
                                 onChange={(e) => {
-                                  const val = e.target.value.replace(/\D/g, '');
-                                  const f = val ? new Intl.NumberFormat('vi-VN').format(parseInt(val, 10)) : '';
-                                  setExactShares({ ...exactShares, [m.userId]: f });
+                                  const raw = e.target.value;
+                                  if (
+                                    composingExactUidRef.current === m.userId ||
+                                    (e.nativeEvent as InputEvent)?.isComposing
+                                  ) {
+                                    setExactShares((prev) => ({ ...prev, [m.userId]: raw }));
+                                    return;
+                                  }
+                                  const digits = raw.replace(/\D/g, '');
+                                  setExactShares((prev) => ({ ...prev, [m.userId]: digits }));
                                 }}
                               />
                             )
@@ -622,6 +795,69 @@ export function AddExpenseDrawer({
           </div>
         </form>
       </div>
+
+      {showReceiptPreviewModal && receiptUrl && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.78)',
+            zIndex: 1500,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+          }}
+          onClick={() => setShowReceiptPreviewModal(false)}
+        >
+          <div
+            style={{
+              background: '#FFFFFF',
+              borderRadius: '16px',
+              maxWidth: '520px',
+              width: '100%',
+              overflow: 'hidden',
+              boxShadow: '0 20px 50px rgba(0, 0, 0, 0.35)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '12px 16px',
+                borderBottom: '1px solid #E2E8F0',
+              }}
+            >
+              <strong style={{ fontSize: '14px', color: '#0F172A' }}>
+                Ảnh hóa đơn đính kèm
+              </strong>
+              <button
+                type="button"
+                onClick={() => setShowReceiptPreviewModal(false)}
+                style={{
+                  border: 'none',
+                  background: '#F1F5F9',
+                  borderRadius: '8px',
+                  padding: '6px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div style={{ padding: '16px', background: '#0F172A', textAlign: 'center' }}>
+              <img
+                src={receiptUrl}
+                alt="Hóa đơn"
+                style={{ maxWidth: '100%', maxHeight: '70vh', borderRadius: '8px', objectFit: 'contain' }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

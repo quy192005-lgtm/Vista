@@ -48,6 +48,7 @@ import {
   Cloud,
   CloudRain,
   CloudFog,
+  Plane,
 } from 'lucide-react';
 import { SkeletonCardGrid } from '@/components/common/Skeleton';
 import { getTripItinerary } from '@/services/itineraryService';
@@ -1178,7 +1179,13 @@ export default function TripsPage() {
             } catch {}
           }
 
-          const realImage = st.coverImageUrl || st.imageUrl || st.image || '';
+          const firstItineraryPhoto = Array.isArray(cachedItinerary)
+            ? cachedItinerary
+                .flatMap((d: any) => (Array.isArray(d?.activities) ? d.activities : []))
+                .map((a: any) => a?.photoUrl || a?.image || '')
+                .find((url: string) => typeof url === 'string' && url.trim().length > 0) || ''
+            : '';
+          const realImage = st.coverImageUrl || st.imageUrl || st.image || firstItineraryPhoto || '';
           const resolvedImage = realImage || (st.destinationSummary ? getDestinationHeroImage(dest) : '');
 
           return {
@@ -2224,10 +2231,14 @@ export default function TripsPage() {
                     )}
                   </div>
 
-                  {/* Column 2: Badges Row, Title, Member Avatars & Horizontal Timeline */}
+                  {/* Column 2: Boarding Pass Main Section */}
                   <div className={styles.ticketBodyZone}>
                     <div className={styles.ticketHeaderBadgesRow}>
                       <div className={styles.ticketBadgeCluster}>
+                        <span className={styles.boardingCodeBadge}>
+                          <Plane size={11} />
+                          <span>VISTA PASS</span>
+                        </span>
                         {statusBadge}
                         <span className={styles.metaPillChip} title={trip.destination}>
                           <MapPin size={12} color="#475569" aria-hidden="true" />
@@ -2324,9 +2335,14 @@ export default function TripsPage() {
                     )}
                   </div>
 
-                  {/* Column 3: Menu, Day Progress Bar & Open Trip CTA */}
+                  {/* Column 3: Tear-off Boarding Stub */}
                   <div className={styles.ticketActionZone}>
-                    <div className={styles.ticketActionTop}>{cardMenu}</div>
+                    <div className={styles.ticketActionTop}>
+                      <span className={styles.boardingStubCode}>
+                        #{String(trip.id).slice(0, 6).toUpperCase()}
+                      </span>
+                      {cardMenu}
+                    </div>
 
                     <div className={styles.ticketMetaCenter}>
                       {timelineData.isTodayInTrip && timelineData.totalDays ? (

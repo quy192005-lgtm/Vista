@@ -52,6 +52,9 @@ public class ExpenseEntity {
   @Column(name = "status", nullable = false, length = 20)
   private String status = "ACTIVE";
 
+  @Column(name = "receipt_url", columnDefinition = "TEXT")
+  private String receiptUrl;
+
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;
 
@@ -180,6 +183,14 @@ public class ExpenseEntity {
 
   public Long getVersion() {
     return version;
+  }
+
+  public String getReceiptUrl() {
+    return receiptUrl;
+  }
+
+  public void setReceiptUrl(String receiptUrl) {
+    this.receiptUrl = receiptUrl;
   }
 
   public List<ExpenseSplitEntity> getSplits() {

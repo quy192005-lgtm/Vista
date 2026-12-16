@@ -317,8 +317,17 @@ export function MapViewAdapter(props: MapViewAdapterProps) {
   // Selected points retain their exact coordinates, even before route calculation.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || status !== 'ready') return;
+    if (
+      !map ||
+      status !== 'ready' ||
+      (props.routeGeometry && props.routeGeometry.length > 0) ||
+      (props.multiDayRoutes && props.multiDayRoutes.length > 0)
+    ) {
+      return;
+    }
     const markers = (props.routeStops ?? []).map((stop) => {
+      const host = document.createElement('div');
+      host.className = styles.markerHost;
       const button = document.createElement('button'); button.type = 'button';
       button.className = styles.endpoint;
       button.dataset.role = stop.type ?? 'waypoint';
@@ -331,9 +340,10 @@ export function MapViewAdapter(props: MapViewAdapterProps) {
       icon.className = stop.type === 'destination' ? styles.endpointPin : styles.endpointCircle;
       if (stop.type === 'destination') icon.innerHTML = '<svg width="24" height="28" viewBox="0 0 24 28" aria-hidden="true"><path fill="#ea4335" stroke="#fff" stroke-width="1.5" d="M12 27S2 16 2 10a10 10 0 0 1 20 0c0 6-10 17-10 17Z"/><circle cx="12" cy="10" r="3.5" fill="#a82118"/></svg>';
       button.appendChild(icon);
+      host.appendChild(button);
       const content = document.createElement('div'); content.textContent = stopDisplayText;
       const popup = new maplibre.Popup({ offset: 12 }).setDOMContent(content);
-      const marker = new maplibre.Marker({ element: button, anchor: stop.type === 'destination' ? 'bottom' : 'center' }).setLngLat([stop.longitude, stop.latitude]).setPopup(popup).addTo(map);
+      const marker = new maplibre.Marker({ element: host, anchor: 'center' }).setLngLat([stop.longitude, stop.latitude]).setPopup(popup).addTo(map);
       button.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault(); event.stopPropagation(); marker.togglePopup();
@@ -342,7 +352,7 @@ export function MapViewAdapter(props: MapViewAdapterProps) {
       return marker;
     });
     return () => { markers.forEach((marker) => marker.remove()); };
-  }, [props.routeStops, status, attempt, mapType]);
+  }, [props.routeStops, props.routeGeometry, props.multiDayRoutes, status, attempt, mapType]);
 
   // Route Polyline & Directional Arrows
   useEffect(() => {

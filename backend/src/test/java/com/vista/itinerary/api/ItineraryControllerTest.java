@@ -94,6 +94,77 @@ class ItineraryControllerTest {
     verify(itineraryService).merge(eq(tripId), eq(userId), any());
   }
 
+  @Test
+  @WithMockUser
+  void memberCanMergeWithCostPhotoAndDestinationMetadata() throws Exception {
+    UUID destId = UUID.randomUUID();
+    UUID dayId = UUID.randomUUID();
+    UUID itemId = UUID.randomUUID();
+    ItineraryResponse response =
+        new ItineraryResponse(
+            tripId,
+            List.of(
+                new ItineraryResponse.ItineraryDayResponse(
+                    dayId,
+                    1,
+                    java.time.LocalDate.of(2026, 12, 16),
+                    1L,
+                    List.of(
+                        new ItineraryResponse.ItineraryItemResponse(
+                            itemId,
+                            destId,
+                            "Bảo tàng Hà Nội",
+                            null,
+                            LocalTime.of(8, 0),
+                            LocalTime.of(9, 15),
+                            1,
+                            "Tham quan",
+                            "AI_GEMINI",
+                            1L,
+                            0L,
+                            "https://cdn.vista.vn/hanoi-museum.jpg",
+                            "Văn hóa & Lịch sử",
+                            "https://cdn.vista.vn/admin-hanoi-museum.jpg",
+                            java.math.BigDecimal.ZERO,
+                            java.math.BigDecimal.ZERO,
+                            "Văn hóa & Lịch sử",
+                            21.007,
+                            105.784)))));
+    when(itineraryService.merge(eq(tripId), eq(userId), any())).thenReturn(response);
+
+    MergeItineraryRequest request =
+        new MergeItineraryRequest(
+            List.of(
+                new MergeItineraryRequest.ItineraryDayRequest(
+                    1,
+                    List.of(
+                        new MergeItineraryRequest.ItineraryItemRequest(
+                            destId,
+                            "Bảo tàng Hà Nội",
+                            LocalTime.of(8, 0),
+                            LocalTime.of(9, 15),
+                            1,
+                            "Tham quan",
+                            "AI_GEMINI",
+                            0L,
+                            "https://cdn.vista.vn/hanoi-museum.jpg",
+                            "Văn hóa & Lịch sử")))));
+
+    mockMvc
+        .perform(
+            post("/api/v1/trips/{tripId}/itinerary/merge", tripId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.days[0].activities[0].destinationId").value(destId.toString()))
+        .andExpect(jsonPath("$.days[0].activities[0].costVnd").value(0))
+        .andExpect(
+            jsonPath("$.days[0].activities[0].destinationImageUrl")
+                .value("https://cdn.vista.vn/admin-hanoi-museum.jpg"))
+        .andExpect(jsonPath("$.days[0].activities[0].startTime").value("08:00:00"))
+        .andExpect(jsonPath("$.days[0].activities[0].endTime").value("09:15:00"));
+  }
+
   private MergeItineraryRequest validRequest() {
     return new MergeItineraryRequest(
         List.of(

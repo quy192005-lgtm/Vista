@@ -18,7 +18,8 @@ public record ExpenseResponse(
     String status,
     Instant createdAt,
     List<ExpenseSplitResponse> splits,
-    Long version) {
+    Long version,
+    String receiptUrl) {
 
   public ExpenseResponse(
       UUID id,
@@ -44,6 +45,36 @@ public record ExpenseResponse(
         status,
         createdAt,
         splits,
-        0L);
+        0L,
+        null);
+  }
+
+  public ExpenseResponse(
+      UUID id,
+      UUID tripId,
+      String title,
+      BigDecimal amount,
+      String currency,
+      UUID paidBy,
+      ExpenseCategory category,
+      Instant occurredAt,
+      String status,
+      Instant createdAt,
+      List<ExpenseSplitResponse> splits,
+      Long version) {
+    this(
+        id,
+        tripId,
+        title,
+        amount,
+        currency,
+        paidBy,
+        category,
+        occurredAt,
+        status,
+        createdAt,
+        splits,
+        version,
+        null);
   }
 }

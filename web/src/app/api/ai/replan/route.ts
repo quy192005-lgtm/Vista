@@ -88,6 +88,7 @@ export async function POST(request: Request) {
         constraints,
         shift_lunch_minutes: body.shiftLunchMinutes ?? body.shift_lunch_minutes,
         pace: body.pace,
+        session_id: body.sessionId || body.session_id || undefined,
         include_internal_diagnostics: adminInspect,
       }),
     });

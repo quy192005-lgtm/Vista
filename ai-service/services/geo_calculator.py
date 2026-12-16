@@ -204,14 +204,13 @@ def estimate_transit_time_minutes(
         speed_kmh = 42.0 if road_km > 25.0 else 32.0
         hours = road_km / speed_kmh
         minutes = int(math.ceil(hours * 60.0 * congestion))
-        return max(8, minutes)
+        return max(4, minutes)
     else:
         # Tốc độ di chuyển ô tô / taxi (mặc định): Trong nội đô (~30km/h), chặng đường dài ngoài đô thị (>25km) ~45km/h
         speed_kmh = 45.0 if road_km > 25.0 else CITY_SPEED_KMH
         hours = road_km / speed_kmh
         minutes = int(math.ceil(hours * 60.0 * congestion))
-        # Tối thiểu 10 phút nếu cùng khu vực; không chặn trần nhân tạo 90 phút nếu cự ly xa thực tế
-        return max(10, minutes)
+        return max(5, minutes)
 
 
 # Known transport hubs (airports / stations) coordinates for realistic departure/arrival legs

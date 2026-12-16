@@ -31,6 +31,11 @@ try:
         min_duration_min: int = 45
         requires_booking: bool = False
         stairs_level: str = "LOW"
+        verification_status: str = "UNVERIFIED"
+        data_confidence: float = 0.5
+        data_freshness: str = "UNKNOWN"
+        tags: List[str] = Field(default_factory=list)
+        tag_source: str = "NONE"
 except ImportError:
     from dataclasses import dataclass, field
     @dataclass
@@ -63,3 +68,8 @@ except ImportError:
         min_duration_min: int = 45
         requires_booking: bool = False
         stairs_level: str = "LOW"
+        verification_status: str = "UNVERIFIED"
+        data_confidence: float = 0.5
+        data_freshness: str = "UNKNOWN"
+        tags: List[str] = field(default_factory=list)
+        tag_source: str = "NONE"

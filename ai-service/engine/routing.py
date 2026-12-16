@@ -49,6 +49,8 @@ def _get_broad_subtype(dest: Destination) -> str:
         return "NIGHT_MARKET"
     if "chợ " in txt or txt.startswith("chợ"):
         return "MARKET"
+    if any(k in txt for k in ["nhà hàng", "quán ăn", "quán cơm", "bún ", "phở ", "hải sản", "lẩu", "nướng", "mì quảng", "cơm gà"]):
+        return "FOOD"
     if any(k in txt for k in ["cà phê", "cafe", "coffee", "trà sữa", "roastery", "tiệm trà", "bakery"]):
         return "CAFE"
     if any(k in txt for k in ["vinwonders", "vinpearl", "safari", "sun world", "sunworld", "bà nà", "grand world", "công viên", "khu vui chơi", "giải trí", "suối tiên", "đầm sen", "đại nam", "thủy cung"]):
@@ -69,7 +71,7 @@ def _get_broad_subtype(dest: Destination) -> str:
         return "FOOD"
     if any(k in txt for k in ["bãi biển", "bãi tắm", "bãi sao", "bãi khem", "bãi dài", "bãi trường", "biển ", "đảo ", "quần đảo", "hòn ", "vịnh "]):
         return "BEACH"
-    if any(k in txt for k in ["núi ", "đỉnh ", "đèo ", "hang ", "động ", "thác ", "cổng trời", "đồi "]):
+    if any(k in txt for k in ["núi ", "đỉnh ", "đèo ", "hang ", "động ", "thác ", "cổng trời", "đồi ", "hỏa sơn", "kim sơn", "mộc sơn", "thủy sơn", "thổ sơn"]):
         return "MOUNTAIN"
     return dest.category.lower().strip()
 
@@ -240,6 +242,9 @@ class DayRoutingOptimizer:
                         total_score -= 400.0 * (theme_park_count - 1)
                     sightseeing_count += 1
                 elif st == "FOOD":
+                    if slot.time_slot in ("MORNING", "AFTERNOON"):
+                        # Chỉ xếp quán ăn/nhà hàng vào khung TRƯA (NOON) hoặc TỐI (EVENING)
+                        total_score -= 500.0
                     if slot.time_slot != "NOON":
                         non_noon_food_count += 1
                 else:
@@ -250,8 +255,8 @@ class DayRoutingOptimizer:
                     total_score -= 450.0
                 elif prev_brand and brand and prev_brand == brand:
                     total_score -= 450.0
-                elif prev_st == "FOOD" and st == "FOOD":
-                    total_score -= 350.0
+                elif prev_st in ("FOOD", "CAFE") and st in ("FOOD", "CAFE"):
+                    total_score -= 450.0
 
                 # Morning slot should anchor on sightseeing rather than a restaurant/cafe when landmarks exist
                 if idx == 0 and slot.time_slot == "MORNING" and st in ("CAFE", "FOOD"):
@@ -365,6 +370,24 @@ class DayRoutingOptimizer:
         noon_slot_count = sum(1 for s in sim_slots if s.time_slot == "NOON")
         if noon_slot_count > 1:
             total_score -= 400.0 * (noon_slot_count - 1)
+        elif noon_slot_count == 1:
+            # Strongly reward having 1 dedicated lunch stop at NOON
+            total_score += 240.0
+        elif n_stops >= 2:
+            total_score -= 240.0
+
+        # Penalize scheduling sightseeing right inside peak lunch window (11:30-13:15) without a lunch meal
+        if not has_lunch_meal:
+            for s in sim_slots:
+                if s.time_slot != "NOON" and getattr(s, "item_type", "SIGHTSEEING") not in ("MEAL", "MEAL_BREAK", "CAFE_REST"):
+                    s_m = time_to_minutes(s.start_time)
+                    if 11 * 60 + 25 <= s_m <= 13 * 60 + 15:
+                        total_score -= 220.0
+                        break
+
+        evening_slot_count = sum(1 for s in sim_slots if s.time_slot == "EVENING")
+        if evening_slot_count == 1:
+            total_score += 95.0
         if non_noon_food_count > 1:
             total_score -= 180.0 * (non_noon_food_count - 1)
         if sightseeing_count >= 2:
@@ -483,6 +506,11 @@ class DayRoutingOptimizer:
                     if is_slot_suitable(d, "NOON", weekday_key, date_str) and d not in candidates
                     and (not anchor_dest or _cached_transit(anchor_dest, d) <= max_leg_min)
                 ]
+                if not food_pool:
+                    food_pool = [
+                        d for d in compatible_all
+                        if is_slot_suitable(d, "NOON", weekday_key, date_str) and d not in candidates
+                    ]
                 if food_pool:
                     if anchor_dest:
                         food_pool.sort(
@@ -511,9 +539,10 @@ class DayRoutingOptimizer:
                     candidates.insert(len(must_visit_in_pool), beach_pool[0])
 
         # 3. Cafe / Relax interest or RELAXED pace
-        wants_cafe = (pace == "RELAXED") or any(
-            any(k in i for k in ["cà phê", "cafe", "coffee", "thư giãn"])
-            for i in all_interests_low
+        wants_cafe = (
+            (pace == "RELAXED")
+            or any(any(k in i for k in ["cà phê", "café", "cafe", "càfe", "coffee", "thư giãn", "roastery", "tiệm trà"]) for i in all_interests_low)
+            or any(k in str(getattr(constraints, "custom_notes", None) or "").lower() for k in ["cà phê", "café", "cafe", "càfe", "coffee"])
         )
         if wants_cafe:
             if not any(_get_broad_subtype(d) == "CAFE" for d in candidates):

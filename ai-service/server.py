@@ -135,6 +135,14 @@ class VistaAIHandler(BaseHTTPRequestHandler):
             try:
                 if not req_data.get('destination') and not req_data.get('destination_province') and not req_data.get('destinationProvince') and not req_data.get('province'):
                     req_data['destination'] = 'Đà Nẵng'
+                sync_prov = (
+                    req_data.get('destination')
+                    or req_data.get('destination_province')
+                    or req_data.get('destinationProvince')
+                    or req_data.get('province')
+                )
+                if sync_prov:
+                    data_loader.sync_from_backend(province=str(sync_prov))
                 is_admin = self._is_admin_inspect(req_data)
                 constraints = parse_plan_request(req_data)
                 constraints.include_internal_diagnostics = is_admin

@@ -24,7 +24,21 @@ public record MergeItineraryRequest(
       LocalTime endTime,
       @NotNull @Min(0) @Max(100) Integer sortOrder,
       @Size(max = 2000) String note,
-      @Size(max = 30) String source) {
+      @Size(max = 30) String source,
+      @Min(0) Long costVnd,
+      @Size(max = 2000) String photoUrl,
+      @Size(max = 120) String category) {
+
+    public ItineraryItemRequest(
+        UUID destinationId,
+        String customStopName,
+        LocalTime startTime,
+        LocalTime endTime,
+        Integer sortOrder,
+        String note,
+        String source) {
+      this(destinationId, customStopName, startTime, endTime, sortOrder, note, source, null, null, null);
+    }
 
     public ItineraryItemRequest {
       if (destinationId == null && (customStopName == null || customStopName.isBlank())) {

@@ -70,12 +70,22 @@ def rotate_llm_key(failed_key: str) -> None:
     except ValueError:
         _ACTIVE_LLM_KEY_INDEX = (_ACTIVE_LLM_KEY_INDEX + 1) % len(pool)
 
-DESTINATIONS_DATA_PATH = os.getenv("DESTINATIONS_DATA_PATH", "../backend/src/main/resources/db/seed/demo_destinations_seed.csv")
+DESTINATIONS_CSV_PATH = os.getenv(
+    "DESTINATIONS_CSV_PATH",
+    os.getenv("DESTINATIONS_DATA_PATH", "../backend/src/main/resources/db/seed/demo_destinations_seed.csv"),
+)
+DESTINATIONS_DATA_PATH = DESTINATIONS_CSV_PATH
+
+# Hybrid AI Feature Flags (Rollback-safe)
+ENABLE_LLM_INTENT = os.getenv("ENABLE_LLM_INTENT", "1") == "1"
+ENABLE_HYBRID_RETRIEVAL = os.getenv("ENABLE_HYBRID_RETRIEVAL", "1") == "1"
+ENABLE_CONTEXT_MEMORY = os.getenv("ENABLE_CONTEXT_MEMORY", "1") == "1"
+STRICT_VERIFIER = os.getenv("STRICT_VERIFIER", "1") == "1"
 
 # ==============================================================================
 # HARD FEASIBILITY & TRANSIT CEILINGS (Giai đoạn 1.1)
 # ==============================================================================
-MAX_LEG_MINUTES_DEFAULT = 60
+MAX_LEG_MINUTES_DEFAULT = 45
 MAX_LEG_MINUTES_ELDERLY = 40
 MAX_LEG_MINUTES_CHILDREN = 45
 

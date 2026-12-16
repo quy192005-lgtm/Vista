@@ -87,6 +87,74 @@
       "province": "Phú Yên"
     }
   ],
+  "near_duplicate_names": [
+    {
+      "id": "dest-df36cc6a",
+      "name": "Hồ Thăng Hen",
+      "province": "Cao Bằng",
+      "matches_id": "dest-232d147a"
+    },
+    {
+      "id": "dest-3c125d97",
+      "name": "Hoàng Thām",
+      "province": "Hà Giang",
+      "matches_id": "dest-03cabcc0"
+    },
+    {
+      "id": "dest-e72511fb",
+      "name": "Cà phê Giảng",
+      "province": "Hà Nội",
+      "matches_id": "dest-110cea32"
+    },
+    {
+      "id": "dest-1f724334",
+      "name": "Văn Miếu – Quốc Tử Giám",
+      "province": "Hà Nội",
+      "matches_id": "dest-443755f6"
+    },
+    {
+      "id": "dest-71b1e0da",
+      "name": "Làng nghề Trường Sơn",
+      "province": "Khánh Hòa",
+      "matches_id": "dest-8ca0501e"
+    },
+    {
+      "id": "dest-8c7f64fb",
+      "name": "Hồ Đắk Ke",
+      "province": "Kon Tum",
+      "matches_id": "dest-1277f974"
+    },
+    {
+      "id": "dest-fe93ccdf",
+      "name": "cây thông Cô Đơn",
+      "province": "Lâm Đồng",
+      "matches_id": "dest-6fc5e343"
+    },
+    {
+      "id": "dest-f93d27dd",
+      "name": "Bảo tàng Xô viết Nghệ Tĩnh",
+      "province": "Nghệ An",
+      "matches_id": "dest-75cc2d3c"
+    },
+    {
+      "id": "dest-d7abe637",
+      "name": "Minh Tâm Quán",
+      "province": "Tiền Giang",
+      "matches_id": "dest-6ca59ef2"
+    },
+    {
+      "id": "dest-5c2cdffb",
+      "name": "Buôn Akõ Dhông",
+      "province": "Đắk Lắk",
+      "matches_id": "dest-a6b40807"
+    }
+  ],
+  "verification_breakdown": {
+    "VERIFIED": 0,
+    "ESTIMATED": 2294,
+    "UNVERIFIED": 0
+  },
+  "avg_data_confidence": 0.85,
   "auto_classified_count": 2294,
   "snack_price_abnormal": [
     {
@@ -323,5 +391,5 @@
       "detail": "Đồ uống/chè/cà phê 'Nhà Hàng Chay & Cà Phê Thúp An' có giá tối thiểu 60,000đ > 40,000đ"
     }
   ],
-  "generated_at": "2026-12-15T03:40:07.401563+00:00"
+  "generated_at": "2026-12-16T10:06:05.984109+00:00"
 }

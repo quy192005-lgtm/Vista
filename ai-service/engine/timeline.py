@@ -280,9 +280,9 @@ def is_food_destination(dest: Destination) -> bool:
     if "chợ lớn" in norm_name and not any(k in norm_name for k in ["quán", "cơm", "bún", "phở", "bánh", "chè"]):
         return False
 
-    # Pure cafes/coffee/tea shops are CAFE_REST, never a main NOON lunch meal
-    if any(k in norm_name for k in ["cà phê", "cafe", "coffee", "trà sữa", "tea house"]) and not any(
-        fk in norm_name for fk in ["cơm", "bún", "phở", "nhà hàng", "hải sản", "lẩu", "nướng", "mì", "mỳ"]
+    # Pure cafes/coffee/tea/dessert shops are CAFE_REST, never a main NOON lunch meal
+    if any(k in norm_name for k in ["cà phê", "cafe", "coffee", "trà sữa", "tea house", "chè", "sinh tố", "tráng miệng"]) and not any(
+        fk in norm_name for fk in ["cơm", "bún", "phở", "nhà hàng", "hải sản", "lẩu", "nướng", "mì", "mỳ", "bánh khoái", "bánh canh"]
     ):
         return False
 
@@ -290,7 +290,7 @@ def is_food_destination(dest: Destination) -> bool:
         return True
 
     food_keywords = [
-        "quán", "cơm", "bún", "phở", "ẩm thực", "đặc sản", "bánh", "chè",
+        "quán", "cơm", "bún", "phở", "ẩm thực", "đặc sản", "bánh",
         "nhà hàng", "hải sản", "lẩu", "nướng", "mì", "mỳ", "hủ tiếu", "ốc", "nem"
     ]
     for kw in food_keywords:
@@ -493,13 +493,26 @@ class DailyTimelineEngine:
 
     @classmethod
     def get_day_slot_names(cls, day_num: int, constraints: UserConstraints) -> List[str]:
-        pace = config.normalize_pace(getattr(constraints, "pace", "MODERATE"))
-        if pace == "RELAXED":
-            ordered_slots = ["MORNING", "NOON", "AFTERNOON"]
-        elif pace == "INTENSIVE":
-            ordered_slots = ["MORNING", "MORNING", "NOON", "AFTERNOON", "EVENING"]
+        notes_low = str(getattr(constraints, "custom_notes", None) or "").lower()
+        is_half_morning = any(k in notes_low for k in ["chỉ buổi sáng", "chi buoi sang", "nửa ngày sáng", "nua ngay sang", "buổi sáng thôi"])
+        is_half_afternoon = any(k in notes_low for k in ["chỉ buổi chiều", "chi buoi chieu", "nửa ngày chiều", "nua ngay chieu", "buổi chiều thôi"])
+        is_half_evening = any(k in notes_low for k in ["chỉ buổi tối", "chi buoi toi", "buổi tối thôi"])
+
+        if is_half_morning:
+            ordered_slots = ["MORNING", "NOON"] if any(k in notes_low for k in ["ăn trưa", "trưa", "cả trưa"]) else ["MORNING"]
+        elif is_half_afternoon:
+            ordered_slots = ["AFTERNOON"]
+        elif is_half_evening:
+            ordered_slots = ["EVENING"]
         else:
-            ordered_slots = ["MORNING", "NOON", "AFTERNOON", "EVENING"]
+            pace = config.normalize_pace(getattr(constraints, "pace", "MODERATE"))
+            is_overnight = (day_num < constraints.total_days) or (not constraints.departure_time)
+            if pace == "RELAXED":
+                ordered_slots = ["MORNING", "NOON", "AFTERNOON", "EVENING"] if is_overnight else ["MORNING", "NOON", "AFTERNOON"]
+            elif pace == "INTENSIVE":
+                ordered_slots = ["MORNING", "MORNING", "NOON", "AFTERNOON", "EVENING"]
+            else:
+                ordered_slots = ["MORNING", "NOON", "AFTERNOON", "EVENING"]
 
         if day_num == 1 and constraints.arrival_time:
             arr_min = time_to_minutes(constraints.arrival_time)
@@ -655,7 +668,10 @@ class DailyTimelineEngine:
             opening_hours_status=hours_status,
             is_locked=is_locked,
             is_must_visit=is_must_visit,
-            is_synthetic=False
+            is_synthetic=False,
+            photo_url=getattr(curr_dest, "photo_url", "") or "",
+            latitude=getattr(curr_dest, "latitude", None),
+            longitude=getattr(curr_dest, "longitude", None),
         )
 
     @classmethod

@@ -1,7 +1,8 @@
-from typing import List, Tuple, Optional
+from dataclasses import dataclass, asdict
+from typing import List, Tuple, Optional, Dict, Any
 from models.plan import ItineraryPlanResponse
 from models.constraints import UserConstraints
-from data.loader import data_loader
+from data.loader import data_loader, normalize_province_key
 from engine.timeline import (
     time_to_minutes,
     extract_open_intervals_for_day,
@@ -12,6 +13,17 @@ from engine.timeline import (
 )
 from services.geo_calculator import are_clusters_same_day_compatible
 import config
+
+
+@dataclass
+class VerificationIssue:
+    level: str  # "ERROR" | "WARNING" | "INFO"
+    code: str
+    message: str
+    auto_fixed: bool = False
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
 
 
 class PlanVerifier:
@@ -200,8 +212,117 @@ class PlanVerifier:
             day.activities = clean_activities
             day.subtotal_cost_vnd = sum(a.cost_vnd for a in day.activities) if clean_activities else 0
 
+            if config.STRICT_VERIFIER and len(clean_activities) >= 2:
+                has_noon = any(a.time_slot == "NOON" or getattr(a, "item_type", "") in ("MEAL", "MEAL_BREAK") for a in clean_activities)
+                if not has_noon:
+                    sanitized_warnings.append(
+                        f"Ngày {day.day_number} chưa có điểm ăn trưa (NOON) cố định; nên bổ sung quán ăn gần tuyến đi."
+                    )
+
+        if config.STRICT_VERIFIER and constraints:
+            max_budget = getattr(constraints, "max_total_budget_vnd", None)
+            if max_budget and plan.estimated_total_cost_vnd > max_budget:
+                sanitized_warnings.append(
+                    f"Tổng dự toán ({plan.estimated_total_cost_vnd:,}đ) đang vượt trần ngân sách yêu cầu ({max_budget:,}đ)."
+                )
+
+            mv_ids = [str(x).strip().lower() for x in (getattr(constraints, "must_visit_ids", None) or []) if str(x).strip()]
+            if mv_ids:
+                scheduled_ids = {
+                    str(a.destination_id).strip().lower()
+                    for d in plan.days
+                    for a in d.activities
+                }
+                for mv in mv_ids:
+                    if mv not in scheduled_ids:
+                        sanitized_warnings.append(
+                            f"Điểm bắt buộc '{mv}' chưa thể xếp vào lịch trình do xung đột giờ mở cửa hoặc khoảng cách."
+                        )
+
+        if getattr(plan, "estimated_total_cost_vnd", 0) < 0:
+            fatal_errors.append(f"Tổng chi phí không hợp lệ ({plan.estimated_total_cost_vnd}).")
+
         if fatal_errors:
             raise PlanVerificationError("Vi phạm bất biến dữ liệu lịch trình không thể tự sửa.", fatal_errors)
 
         is_valid = len(sanitized_warnings) == 0
         return is_valid, sanitized_warnings
+
+    @classmethod
+    def verify_structured(
+        cls,
+        plan: ItineraryPlanResponse,
+        constraints: Optional[UserConstraints] = None,
+    ) -> Dict[str, Any]:
+        """
+        Kiểm chứng có cấu trúc phân tách ERROR / WARNING / INFO và xử lý chặn lỗi không thể tự sửa.
+        """
+        from api.contract import PlanVerificationError
+
+        issues: List[VerificationIssue] = []
+
+        if constraints:
+            raw_dest = getattr(constraints, "destination_province", None) or getattr(constraints, "destination", None) or ""
+            req_dest = data_loader.get_canonical_province_name(raw_dest) or raw_dest
+            plan_dest = data_loader.get_canonical_province_name(plan.destination_province) or plan.destination_province
+            if req_dest and plan_dest and normalize_province_key(req_dest) != normalize_province_key(plan_dest):
+                issues.append(VerificationIssue(
+                    level="ERROR",
+                    code="ERR_PROVINCE_MISMATCH",
+                    message=f"Sai điểm đến: yêu cầu '{req_dest}' nhưng lịch trình trả về '{plan_dest}'.",
+                ))
+            if len(plan.days) != constraints.total_days:
+                issues.append(VerificationIssue(
+                    level="ERROR",
+                    code="ERR_DAYS_MISMATCH",
+                    message=f"Sai số ngày: yêu cầu {constraints.total_days} ngày nhưng lịch trình có {len(plan.days)} ngày.",
+                ))
+            if plan.people_count != constraints.people_count:
+                issues.append(VerificationIssue(
+                    level="ERROR",
+                    code="ERR_PEOPLE_MISMATCH",
+                    message=f"Sai số người: yêu cầu {constraints.people_count} người nhưng lịch trình ghi {plan.people_count} người.",
+                ))
+
+        try:
+            _, warnings = cls.verify_and_sanitize(plan, constraints)
+            for w in warnings:
+                if "đã đưa về 0đ" in w or "Đã loại bỏ" in w:
+                    issues.append(VerificationIssue(level="INFO", code="INFO_AUTO_SANITIZED", message=w, auto_fixed=True))
+                else:
+                    issues.append(VerificationIssue(level="WARNING", code="WARN_PLAUSIBILITY", message=w))
+        except PlanVerificationError as err:
+            for fe in getattr(err, "details", []) or [str(err)]:
+                issues.append(VerificationIssue(level="ERROR", code="ERR_FATAL_INVARIANT", message=str(fe)))
+
+        # Summarize data provenance status as INFO
+        verified_cnt = 0
+        estimated_cnt = 0
+        unverified_cnt = 0
+        for d in plan.days:
+            for a in d.activities:
+                db_item = data_loader.get_by_id(a.destination_id)
+                st = getattr(db_item, "verification_status", "UNVERIFIED") if db_item else "UNVERIFIED"
+                if st == "VERIFIED":
+                    verified_cnt += 1
+                elif st == "ESTIMATED":
+                    estimated_cnt += 1
+                else:
+                    unverified_cnt += 1
+
+        issues.append(VerificationIssue(
+            level="INFO",
+            code="INFO_PROVENANCE_SUMMARY",
+            message=f"Nguồn dữ liệu điểm đến: {verified_cnt} đã xác minh, {estimated_cnt} chuẩn hóa, {unverified_cnt} chưa xác minh đầy đủ.",
+        ))
+
+        errors = [i.to_dict() for i in issues if i.level == "ERROR"]
+        warnings_out = [i.to_dict() for i in issues if i.level == "WARNING"]
+        infos = [i.to_dict() for i in issues if i.level == "INFO"]
+        return {
+            "passed": len(errors) == 0,
+            "errors": errors,
+            "warnings": warnings_out,
+            "info": infos,
+            "issues": [i.to_dict() for i in issues],
+        }

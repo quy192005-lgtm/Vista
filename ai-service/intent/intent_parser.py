@@ -97,7 +97,8 @@ NEGATION_PREFIXES = (
 
 INTEREST_PATTERNS: List[Tuple[str, str, str]] = [
     ("biển & nghỉ dưỡng", "biển", r"biển|tắm\s*biển|bãi\s*biển|nghỉ\s*dưỡng\s*biển|lặn\s*biển|ngắm\s*hoàng\s*hôn"),
-    ("ẩm thực bản địa", "ẩm thực", r"ẩm\s*thực|ăn\s*uống|món\s*ngon|hải\s*sản|ăn\s*vặt|đặc\s*sản|cafe|cà\s*phê|bún|phở|chè"),
+    ("cà phê", "cà phê", r"cà\s*phê|quán\s*cà\s*phê|tiệm\s*cà\s*phê|caf[eé]|coffee|roastery|tiệm\s*trà"),
+    ("ẩm thực bản địa", "ẩm thực", r"ẩm\s*thực|ăn\s*uống|món\s*ngon|hải\s*sản|ăn\s*vặt|đặc\s*sản|bún|phở|chè"),
     ("văn hóa & di sản", "tâm linh", r"lịch\s*sử|văn\s*hóa|di\s*tích|chùa|đền|lăng\s*tẩm|lăng|bảo\s*tàng|cổ\s*kính|di\s*sản|tâm\s*linh"),
     ("check-in sống ảo", "check-in", r"sống\s*ảo|chụp\s*hình|check-in|check\s*in|chụp\s*ảnh|view\s*đẹp"),
     ("thiên nhiên sinh thái", "leo núi", r"thiên\s*nhiên|núi|leo\s*núi|rừng|sinh\s*thái|suối|thác|cắm\s*trại|trekking"),
@@ -148,11 +149,18 @@ class IntentParserEngine:
             return cls._default_constraints()
 
         deterministic_result = cls._parse_deterministic(prompt)
+        deterministic_result["intent_source"] = "DETERMINISTIC_FALLBACK"
 
-        if config.get_ordered_llm_keys() and config.LLM_BASE_URL and len(prompt.strip().split()) > 4:
+        if (
+            getattr(config, "ENABLE_LLM_INTENT", True)
+            and config.get_ordered_llm_keys()
+            and config.LLM_BASE_URL
+            and len(prompt.strip().split()) > 4
+        ):
             try:
                 llm_enhanced = cls._parse_with_llm(prompt, deterministic_result)
                 if llm_enhanced and llm_enhanced.get("destination"):
+                    llm_enhanced["intent_source"] = "HYBRID_LLM"
                     return llm_enhanced
             except Exception as e:
                 logger.warning(f"LLM intent parsing skipped due to error: {e}")
@@ -244,7 +252,7 @@ class IntentParserEngine:
         elif "trong ngày" in text_lower or "1 ngày" in text_lower or "di trong ngay" in text_no_accents:
             total_days = 1
 
-        # 3. Companion Flags: Elderly & Children
+        # 3. Companion Flags: Elderly & Children vs Mobility Constraints
         has_elderly = bool(re.search(
             r'người\s*lớn\s*tuổi|người\s*già|ông\s*bà|bố\s*mẹ|ba\s*mẹ|cha\s*mẹ|cao\s*tuổi|phụ\s*huynh|mẹ\s*già|bác\s*lớn',
             text_lower
@@ -252,6 +260,20 @@ class IntentParserEngine:
             r'nguoi\s*lon\s*tuoi|nguoi\s*gia|ong\s*ba|bo\s*me|cao\s*tuoi',
             text_no_accents
         ))
+
+        # Mobility / accessibility detection (separate from elderly age inference)
+        mobility_constraints: List[str] = []
+        is_unrelated_past_hand_pain = bool(
+            re.search(r'(?:hôm\s*qua|trước\s*đây|bữa\s*trước).*đau\s*(?:khớp\s*tay|tay|cổ\s*tay|ngón\s*tay|vai)', text_lower)
+            or re.search(r'đau\s*(?:khớp\s*tay|cổ\s*tay|ngón\s*tay)', text_lower)
+        )
+        if not is_unrelated_past_hand_pain:
+            if re.search(r'xe\s*lăn|wheelchair', text_lower):
+                mobility_constraints.append("wheelchair_accessible")
+            if re.search(r'leo\s*cầu\s*thang|leo\s*bậc|ít\s*bậc\s*thang|không\s*leo|tránh\s*leo', text_lower):
+                mobility_constraints.append("no_stairs")
+            if re.search(r'khó\s*đi\s*bộ|ít\s*đi\s*bộ|yếu\s*chân|đau\s*chân|đau\s*gối|(?:mẹ|bố|ba|ông|bà|vợ|chồng|người\s*nhà|đi\s*cùng).*đau\s*khớp', text_lower):
+                mobility_constraints.append("light_walking")
 
         has_children = bool(re.search(
             r'trẻ\s*em|trẻ\s*nhỏ|bé\s*nhỏ|em\s*bé|con\s*nhỏ|trẻ\s*con|học\s*sinh\s*tiểu\s*học|\d+\s*(?:bé|con|trẻ)',
@@ -397,7 +419,7 @@ class IntentParserEngine:
 
         # 8. Pace
         pace = "MODERATE"
-        if has_elderly or has_children or re.search(r'chill|nhẹ\s*nhàng|thong\s*thả|thư\s*thái|nghỉ\s*dưỡng|không\s*vội|không\s*leo', text_lower):
+        if has_elderly or has_children or mobility_constraints or re.search(r'chill|nhẹ\s*nhàng|thong\s*thả|thư\s*thái|nghỉ\s*dưỡng|không\s*vội|không\s*leo', text_lower):
             pace = "RELAXED"
         elif re.search(r'dày\s*đặc|khám\s*phá\s*nhiều|đi\s*hết|tối\s*đa|năng\s*động|phượt', text_lower):
             pace = "INTENSIVE"
@@ -405,7 +427,7 @@ class IntentParserEngine:
         # 9. Start Date
         tomorrow = (date.today() + timedelta(days=1)).strftime("%Y-%m-%d")
 
-        return {
+        result_dict = {
             "destination": detected_destination,
             "sub_destination": matched_sub_dest,
             "total_days": total_days,
@@ -414,6 +436,7 @@ class IntentParserEngine:
             "max_total_budget_vnd": max_total_budget_vnd,
             "has_elderly": has_elderly,
             "has_children": has_children,
+            "mobility_constraints": mobility_constraints,
             "pace": pace,
             "interests": interests,
             "must_avoid": must_avoid,
@@ -424,6 +447,59 @@ class IntentParserEngine:
             "clarification_questions": clarification_questions,
             "extracted_notes": f"Trích xuất thông minh từ: '{prompt[:60]}...'"
         }
+
+        from intent.schema import (
+            StructuredIntent,
+            HardConstraintsSchema,
+            SoftPreferencesSchema,
+            NegativeConstraintsSchema,
+        )
+        unknown_fields: List[str] = []
+        if not detected_destination:
+            unknown_fields.append("destination")
+        if max_total_budget_vnd is None:
+            unknown_fields.append("max_total_budget_vnd")
+
+        desired_experiences: List[str] = []
+        exp_map = [
+            ("máy lạnh", r"máy\s*lạnh|điều\s*hòa|trong\s*nhà|mát\s*mẻ"),
+            ("yên tĩnh", r"yên\s*tĩnh|ít\s*ồn|vắng\s*vẻ|thanh\s*bình"),
+            ("hoài cổ", r"hoài\s*cổ|cổ\s*kính|truyền\s*thống"),
+            ("ngắm hoàng hôn", r"hoàng\s*hôn|sunset|chiều\s*tà"),
+            ("view sông / biển", r"view\s*biển|ven\s*sông|ngắm\s*sông|hướng\s*biển"),
+        ]
+        for label, pat in exp_map:
+            if re.search(pat, text_lower):
+                desired_experiences.append(label)
+
+        structured = StructuredIntent(
+            hard_constraints=HardConstraintsSchema(
+                destination=detected_destination,
+                sub_destination=matched_sub_dest,
+                start_date=tomorrow,
+                days=total_days,
+                people=people_count,
+                max_total_budget_vnd=max_total_budget_vnd,
+                has_elderly=has_elderly,
+                has_children=has_children,
+            ),
+            soft_preferences=SoftPreferencesSchema(
+                interests=list(interests),
+                priority_interests=list(interests[:3]),
+                budget_tier=budget_tier,
+                pace=pace,
+                desired_experiences=desired_experiences,
+            ),
+            negative_constraints=NegativeConstraintsSchema(
+                must_avoid=list(must_avoid),
+                avoid_keywords=list(must_avoid),
+            ),
+            unknown_fields=unknown_fields,
+            validation_errors=[],
+        )
+        result_dict["structured_intent"] = structured.to_dict()
+        result_dict["unknown_fields"] = unknown_fields
+        return result_dict
 
     @classmethod
     def _parse_with_llm(cls, prompt: str, baseline: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -518,4 +594,24 @@ class IntentParserEngine:
         if isinstance(notes, str) and notes.strip():
             merged["extracted_notes"] = notes.strip()
         merged["llm_enhanced"] = True
+        merged["intent_source"] = "HYBRID_LLM"
+        if isinstance(merged.get("structured_intent"), dict):
+            si = dict(merged["structured_intent"])
+            hc = dict(si.get("hard_constraints") or {})
+            hc["destination"] = merged.get("destination")
+            hc["days"] = merged.get("total_days", 3)
+            hc["people"] = merged.get("people_count", 2)
+            hc["max_total_budget_vnd"] = merged.get("max_total_budget_vnd")
+            hc["has_elderly"] = bool(merged.get("has_elderly"))
+            hc["has_children"] = bool(merged.get("has_children"))
+            sp = dict(si.get("soft_preferences") or {})
+            sp["interests"] = list(merged.get("interests") or [])
+            sp["budget_tier"] = merged.get("budget_tier", "standard")
+            sp["pace"] = merged.get("pace", "MODERATE")
+            nc = dict(si.get("negative_constraints") or {})
+            nc["must_avoid"] = list(merged.get("must_avoid") or [])
+            si["hard_constraints"] = hc
+            si["soft_preferences"] = sp
+            si["negative_constraints"] = nc
+            merged["structured_intent"] = si
         return merged

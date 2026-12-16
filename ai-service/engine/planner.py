@@ -395,6 +395,8 @@ class VistaMasterPlanner:
         if not canonical_prov:
             raise ProvinceNotSupportedError(raw_province)
 
+        data_loader.sync_from_backend(province=canonical_prov)
+
         province = canonical_prov
         constraints.destination_province = canonical_prov
         constraints.pace = config.normalize_pace(getattr(constraints, "pace", "MODERATE"))
@@ -499,6 +501,24 @@ class VistaMasterPlanner:
                     "is_search_limit": False
                 })
 
+        # Auto-detect explicit destination names mentioned in custom_notes (e.g. "muốn đi ăn bánh o lé")
+        raw_notes_for_mv = (getattr(constraints, "custom_notes", None) or "").strip()
+        if raw_notes_for_mv:
+            from data.loader import remove_vietnamese_accents as _rm_acc
+            notes_norm_mv = " ".join(_rm_acc(raw_notes_for_mv).lower().split())
+            for d in all_dests:
+                d_norm = " ".join(_rm_acc(d.name).lower().split())
+                if len(d_norm) < 4:
+                    continue
+                if d_norm in notes_norm_mv:
+                    # Skip if user explicitly negated it ("khong <name>" / "tranh <name>")
+                    if f"khong {d_norm}" in notes_norm_mv or f"tranh {d_norm}" in notes_norm_mv or f"khong di {d_norm}" in notes_norm_mv:
+                        continue
+                    if d not in must_visit_dests:
+                        must_visit_dests.append(d)
+                    if d not in filtered_dests and not (constraints.has_elderly and d.walking_load == "STRENUOUS"):
+                        filtered_dests.insert(0, d)
+
         plan_warnings: List[str] = list(getattr(constraints, "initial_warnings", []) or [])
         assumptions: List[str] = []
         if getattr(data_loader, "dataset_source_type", "") == "FIXTURE_CSV":
@@ -560,6 +580,35 @@ class VistaMasterPlanner:
             extra_remainder = 0
 
         target_top_cap = min(len(deduped_scored), total_days * stops_per_day + extra_remainder + 14)
+        from engine.scoring import INTEREST_KEYWORD_MAP
+        raw_interest_inputs = (getattr(constraints, "priority_interests", None) or []) + (constraints.interests or [])
+        expanded_int_set = set()
+        for raw in raw_interest_inputs:
+            raw_low = str(raw).lower().strip()
+            if not raw_low:
+                continue
+            for key_phrase, kw_list in INTEREST_KEYWORD_MAP.items():
+                if key_phrase in raw_low:
+                    expanded_int_set.update(kw_list)
+            for sub in raw_low.replace("&", ",").split(","):
+                sp = sub.strip()
+                if len(sp) >= 3:
+                    expanded_int_set.add(sp)
+        if getattr(constraints, "custom_notes", None):
+            notes_low = str(constraints.custom_notes).lower()
+            for key_phrase, kw_list in INTEREST_KEYWORD_MAP.items():
+                if key_phrase in notes_low:
+                    expanded_int_set.update(kw_list)
+            expanded_int_set.update(
+                w.strip(",.;!?").lower()
+                for w in notes_low.split()
+                if len(w.strip(",.;!?")) >= 4
+            )
+        user_int_tokens = list(expanded_int_set)
+        interest_matched_bucket = [
+            d for d in deduped_scored
+            if user_int_tokens and any(tok in f"{d.name} {d.category} {d.description or ''}".lower() for tok in user_int_tokens)
+        ]
         sightseeing_bucket = [
             d for d in deduped_scored
             if not is_food_destination(d) and not is_cafe_or_rest_destination(d)
@@ -583,8 +632,15 @@ class VistaMasterPlanner:
                     seen_top_ids.add(item.id)
                     added += 1
 
+        if interest_matched_bucket:
+            _append_from_bucket(interest_matched_bucket, max(total_days * 2 + 2, 7))
         _append_from_bucket(sightseeing_bucket, max(total_days * 3 + 2, 9))
-        _append_from_bucket(food_bucket, total_days + 3)
+        wants_food_early = any(
+            k in str(raw).lower()
+            for raw in ((getattr(constraints, "priority_interests", None) or []) + (constraints.interests or []))
+            for k in ("ẩm thực", "ăn", "đặc sản", "food")
+        )
+        _append_from_bucket(food_bucket, total_days * 2 + 2 if wants_food_early else total_days + 3)
         _append_from_bucket(cafe_bucket, total_days)
         for item in deduped_scored:
             if len(top_n) >= target_top_cap:
@@ -702,7 +758,11 @@ class VistaMasterPlanner:
         user_interests_text = " ".join(all_interests_list).lower()
         wants_beach = any(k in user_interests_text for k in ["biển", "bãi biển", "tắm biển", "nghỉ dưỡng biển", "beach"])
         wants_food = any(k in user_interests_text for k in ["ẩm thực", "ăn uống", "món ngon", "đặc sản", "hải sản", "food"])
-        wants_cafe = (constraints.pace == "RELAXED") or any(k in user_interests_text for k in ["cà phê", "cafe", "coffee", "thư giãn"])
+        wants_cafe = (
+            (constraints.pace == "RELAXED")
+            or any(k in user_interests_text for k in ["cà phê", "cafe", "café", "càfe", "coffee", "thư giãn", "roastery", "tiệm trà"])
+            or any(k in (constraints.custom_notes or "").lower() for k in ["cà phê", "cafe", "café", "càfe", "coffee"])
+        )
 
         beach_candidates = [
             d for d in filtered_dests
@@ -714,7 +774,14 @@ class VistaMasterPlanner:
         ]
         cafe_candidates = [
             d for d in filtered_dests
-            if any(k in (d.name + " " + d.category).lower() for k in ["cà phê", "cafe", "coffee", "trà "])
+            if any(
+                k in f"{d.name} {d.category} {d.description or ''}".lower()
+                for k in ["cà phê", "cafe", "café", "càfe", "coffee", "tiệm trà", "roastery", "trà "]
+            )
+        ]
+        interest_candidates = [
+            d for d in filtered_dests
+            if user_int_tokens and any(tok in f"{d.name} {d.category} {d.description or ''}".lower() for tok in user_int_tokens)
         ]
 
         # 5. Routing & Timeline Simulation per day
@@ -780,6 +847,17 @@ class VistaMasterPlanner:
                     ]
                     if avail_beaches:
                         cluster.insert(len(pinned_must_visit_by_day.get(day_num, [])), avail_beaches[0])
+
+            if interest_candidates and not any(d in interest_candidates for d in cluster):
+                avail_interest = [
+                    ic for ic in interest_candidates
+                    if ic.id not in used_destination_ids and ic.id not in reserved_for_later_days
+                    and ic not in cluster
+                    and not any(are_near_duplicates(ic, u) for u in used_destinations)
+                    and not _conflicts_day_diversity(ic, cluster)
+                ]
+                if avail_interest:
+                    cluster.insert(len(pinned_must_visit_by_day.get(day_num, [])), avail_interest[0])
 
             if wants_food or day_target_stops >= 2:
                 has_food_in_cluster = any(d in food_candidates for d in cluster)
@@ -1120,6 +1198,34 @@ class VistaMasterPlanner:
                             "reason": f"Phương án dự phòng trong nhà cách {dist_in:.1f} km nếu trời mưa."
                         }
 
+        if wants_cafe and not cafe_candidates:
+            w_cafe = f"Chưa có dữ liệu quán cà phê tại {province} trong kho dữ liệu hiện tại; Admin có thể bổ sung thêm điểm cà phê để AI gợi ý."
+            if w_cafe not in plan.warnings:
+                plan.warnings.append(w_cafe)
+
+        # Transparent warning if a full-day schedule could not fill afternoon/evening slots
+        for d in plan.days:
+            expected_slots = DailyTimelineEngine.get_day_slot_names(d.day_number, constraints)
+            if "AFTERNOON" in expected_slots and d.activities:
+                has_aft = any(a.time_slot in ("AFTERNOON", "EVENING") for a in d.activities)
+                if not has_aft:
+                    w_half = (
+                        f"Ngày {d.day_number}: Chưa đủ điểm phù hợp mở cửa vào buổi chiều/tối tại {province} "
+                        f"theo ràng buộc hiện tại (giờ mở cửa, khoảng cách hoặc sức khỏe đoàn)."
+                    )
+                    if w_half not in plan.warnings:
+                        plan.warnings.append(w_half)
+            if "EVENING" in expected_slots and d.activities:
+                has_eve = any(a.time_slot == "EVENING" for a in d.activities)
+                last_end = d.activities[-1].end_time if d.activities else ""
+                if not has_eve and last_end < "17:30":
+                    w_eve = (
+                        f"Ngày {d.day_number}: Lịch trình kết thúc lúc {last_end} do chưa có điểm phù hợp mở cửa buổi tối (sau 17:30) "
+                        f"tại {province} theo ràng buộc hiện tại."
+                    )
+                    if w_eve not in plan.warnings:
+                        plan.warnings.append(w_eve)
+
         if weather_info.get("is_rainy_season"):
             outdoor_rain_names = []
             for day in plan.days:
@@ -1189,11 +1295,11 @@ class VistaMasterPlanner:
                 plan.min_fluctuation_vnd = budget_summary["min_fluctuation_vnd"]
                 plan.max_fluctuation_vnd = budget_summary["max_fluctuation_vnd"]
                 plan.breakdown = budget_summary.get("breakdown")
-        plan.intercity_transit = budget_summary.get("intercity_transit")
-        if plan.intercity_transit and plan.intercity_transit.get("is_intercity"):
-            transit_summary_txt = plan.intercity_transit.get("summary")
-            if transit_summary_txt and transit_summary_txt not in plan.assumptions:
-                plan.assumptions.append(transit_summary_txt)
+                plan.intercity_transit = budget_summary.get("intercity_transit")
+                if plan.intercity_transit and plan.intercity_transit.get("is_intercity"):
+                    transit_summary_txt = plan.intercity_transit.get("summary")
+                    if transit_summary_txt and transit_summary_txt not in plan.assumptions:
+                        plan.assumptions.append(transit_summary_txt)
 
             if plan.estimated_total_cost_vnd > max_budget:
                 opt_summary, opt_notes = BudgetCalculatorEngine.optimize_for_budget_ceiling(
@@ -1207,14 +1313,18 @@ class VistaMasterPlanner:
                     for d in plan.days:
                         d.subtotal_cost_vnd = sum(act.cost_vnd for act in d.activities) if d.activities else 0
                     for note in opt_notes:
-                        plan.warnings.append(note)
-                        plan.assumptions.append(note)
+                        if note not in plan.warnings:
+                            plan.warnings.append(note)
+                        if note not in plan.assumptions:
+                            plan.assumptions.append(note)
 
             if plan.estimated_total_cost_vnd > max_budget:
-                plan.warnings.append(
+                w_budget = (
                     f"Tổng chi phí ước tính tối thiểu ({plan.estimated_total_cost_vnd:,}đ) cho {constraints.people_count} người trong {plan.total_days} ngày "
                     f"vượt mức ngân sách mong muốn ({max_budget:,}đ); hệ thống đã áp dụng hạng mục Tiết kiệm (economy)."
                 )
+                if w_budget not in plan.warnings:
+                    plan.warnings.append(w_budget)
 
         # 10. Record Internal Plan Source Signal at the END of plan generation (after verification) - Section 9.1
         initial_entry = build_source_signal_entry(

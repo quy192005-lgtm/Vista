@@ -50,6 +50,15 @@ public class ItineraryItem {
   @Column(name = "source", nullable = false, length = 30)
   private String source = "MANUAL";
 
+  @Column(name = "cost_vnd")
+  private Long costVnd;
+
+  @Column(name = "photo_url", columnDefinition = "TEXT")
+  private String photoUrl;
+
+  @Column(name = "category", length = 120)
+  private String category;
+
   @Column(name = "updated_by")
   private UUID updatedBy;
 
@@ -183,5 +192,29 @@ public class ItineraryItem {
 
   public Long getVersion() {
     return version;
+  }
+
+  public Long getCostVnd() {
+    return costVnd;
+  }
+
+  public void setCostVnd(Long costVnd) {
+    this.costVnd = costVnd;
+  }
+
+  public String getPhotoUrl() {
+    return photoUrl;
+  }
+
+  public void setPhotoUrl(String photoUrl) {
+    this.photoUrl = photoUrl;
+  }
+
+  public String getCategory() {
+    return category;
+  }
+
+  public void setCategory(String category) {
+    this.category = category;
   }
 }

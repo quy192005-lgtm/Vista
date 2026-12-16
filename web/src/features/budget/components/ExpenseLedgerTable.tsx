@@ -8,6 +8,8 @@ import {
   Trash2,
   Receipt,
   SlidersHorizontal,
+  ExternalLink,
+  X,
 } from 'lucide-react';
 import type { Expense, TripMember } from '../types';
 import styles from '../treasury.module.css';
@@ -78,6 +80,7 @@ export function ExpenseLedgerTable({
 }: ExpenseLedgerTableProps) {
   const [activeTab, setActiveTab] = useState('ALL');
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
+  const [viewingReceiptExpense, setViewingReceiptExpense] = useState<Expense | null>(null);
 
   const memberMap = new Map<string, TripMember>();
   members.forEach((m) => memberMap.set(m.userId, m));
@@ -236,8 +239,30 @@ export function ExpenseLedgerTable({
                       <div className={styles.vistaDescCell}>
                         <div className={styles.vistaDescText}>
                           <strong className={styles.vistaDescTitle}>{exp.title}</strong>
-                          <span className={styles.vistaDescSub}>
-                            {dateInfo.time ? `Ghi lúc ${dateInfo.time}` : ''}
+                          <span className={styles.vistaDescSub} style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <span>{dateInfo.time ? `Ghi lúc ${dateInfo.time}` : ''}</span>
+                            {exp.receiptUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setViewingReceiptExpense(exp)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  padding: '2px 8px',
+                                  borderRadius: '999px',
+                                  border: '1px solid #BAE6FD',
+                                  background: '#EFF6FF',
+                                  color: '#1675B9',
+                                  fontSize: '11.5px',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <Receipt size={12} />
+                                <span>Xem hóa đơn</span>
+                              </button>
+                            )}
                           </span>
                         </div>
                       </div>
@@ -314,6 +339,103 @@ export function ExpenseLedgerTable({
           </tbody>
         </table>
       </div>
+
+      {viewingReceiptExpense && viewingReceiptExpense.receiptUrl && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.78)',
+            zIndex: 1400,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+          }}
+          onClick={() => setViewingReceiptExpense(null)}
+        >
+          <div
+            style={{
+              background: '#FFFFFF',
+              borderRadius: '16px',
+              maxWidth: '560px',
+              width: '100%',
+              overflow: 'hidden',
+              boxShadow: '0 24px 54px rgba(0, 0, 0, 0.35)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '14px 18px',
+                borderBottom: '1px solid #E2E8F0',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: '15px', fontWeight: 700, color: '#0F172A' }}>
+                  {viewingReceiptExpense.title}
+                </div>
+                <div style={{ fontSize: '12.5px', color: '#64748B', marginTop: '2px' }}>
+                  {formatVnd(viewingReceiptExpense.amount)} · Người trả:{' '}
+                  {memberMap.get(viewingReceiptExpense.paidBy)?.displayName || 'Thành viên'}
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <a
+                  href={viewingReceiptExpense.receiptUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '6px 10px',
+                    borderRadius: '8px',
+                    border: '1px solid #CBD5E1',
+                    background: '#F8FAFC',
+                    color: '#1675B9',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    textDecoration: 'none',
+                  }}
+                >
+                  <ExternalLink size={13} />
+                  <span>Mở tab mới</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setViewingReceiptExpense(null)}
+                  style={{
+                    border: 'none',
+                    background: '#F1F5F9',
+                    borderRadius: '8px',
+                    padding: '6px',
+                    cursor: 'pointer',
+                    display: 'flex',
+                  }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+            <div style={{ padding: '16px', background: '#0F172A', textAlign: 'center' }}>
+              <img
+                src={viewingReceiptExpense.receiptUrl}
+                alt={`Hóa đơn ${viewingReceiptExpense.title}`}
+                style={{
+                  maxWidth: '100%',
+                  maxHeight: '72vh',
+                  borderRadius: '8px',
+                  objectFit: 'contain',
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

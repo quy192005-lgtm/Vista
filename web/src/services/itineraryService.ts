@@ -8,6 +8,9 @@ export interface MergeItineraryItem {
   sortOrder: number;
   note?: string;
   source: 'AI_LOCAL' | 'AI_GEMINI' | 'AI_OFFLINE' | 'MANUAL';
+  costVnd?: number | null;
+  photoUrl?: string | null;
+  category?: string | null;
 }
 
 export interface MergeItineraryDay {
@@ -33,6 +36,15 @@ export interface ItineraryResponse {
       note?: string;
       source: string;
       version: number;
+      costVnd?: number | null;
+      photoUrl?: string | null;
+      category?: string | null;
+      destinationImageUrl?: string | null;
+      destinationPriceMin?: number | null;
+      destinationPriceMax?: number | null;
+      destinationCategory?: string | null;
+      latitude?: number | null;
+      longitude?: number | null;
     }>;
   }>;
 }

@@ -1,0 +1,24 @@
+{
+  "dest-f43f2601": {
+    "destination_id": "dest-f43f2601",
+    "province": "Đà Nẵng",
+    "events": [
+      {
+        "ts": 1797409867.1352222,
+        "session_hash": "2f183a4e6449",
+        "reason": "USER_REPLACED"
+      }
+    ]
+  },
+  "dest-9998d578": {
+    "destination_id": "dest-9998d578",
+    "province": "Hà Nội",
+    "events": [
+      {
+        "ts": 1797409869.0066922,
+        "session_hash": "2f183a4e6449",
+        "reason": "USER_REPLACED"
+      }
+    ]
+  }
+}

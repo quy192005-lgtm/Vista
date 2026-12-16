@@ -124,68 +124,20 @@ class VistaAiRequestHandler(BaseHTTPRequestHandler):
             })
 
         elif self.path == "/api/v1/plan":
-            import uuid
-            from api.contract import (
-                parse_plan_request,
-                serialize_plan,
-                ProvinceNotSupportedError,
-                InvalidBudgetTierError,
-                InvalidInputError,
-                InsufficientDestinationsError,
-                PlanVerificationError
-            )
-            from engine.planner import VistaMasterPlanner
-
-            req_id = str(uuid.uuid4())
-            try:
-                hdr_inspect = self.headers.get("X-Admin-Inspect", "") if hasattr(self, "headers") and self.headers else ""
-                is_admin = str(hdr_inspect).strip().lower() in ("true", "1", config.ADMIN_INSPECT_TOKEN.lower()) or bool(body.get("include_internal_diagnostics"))
-                constraints = parse_plan_request(body)
-                constraints.include_internal_diagnostics = is_admin
-                plan_obj = VistaMasterPlanner.generate_plan(constraints)
-                self._send_json(200, serialize_plan(plan_obj, request_id=req_id, include_internal_diagnostics=is_admin))
-            except ProvinceNotSupportedError as pe:
-                self._send_json(422, {"code": "PROVINCE_NOT_SUPPORTED", "message": str(pe), "request_id": req_id})
-            except InvalidBudgetTierError as be:
-                self._send_json(422, {"code": "INVALID_BUDGET_TIER", "message": str(be), "request_id": req_id})
-            except InvalidInputError as ie:
-                self._send_json(422, {"code": "INVALID_INPUT", "message": str(ie), "field": ie.field, "request_id": req_id})
-            except InsufficientDestinationsError as ide:
-                self._send_json(422, {"code": "INSUFFICIENT_DESTINATIONS", "message": str(ide), "request_id": req_id})
-            except PlanVerificationError as ve:
-                self._send_json(500, {"code": "PLAN_VERIFICATION_FAILED", "message": str(ve), "errors": ve.errors, "request_id": req_id})
-            except Exception as e:
-                logger.exception(f"Internal error processing plan request {req_id}: {e}")
-                self._send_json(500, {
-                    "code": "INTERNAL_SERVER_ERROR",
-                    "message": "Internal server error occurred while processing plan",
-                    "request_id": req_id
-                })
+            from api.handlers import handle_plan_request
+            hdr_inspect = self.headers.get("X-Admin-Inspect", "") if hasattr(self, "headers") and self.headers else ""
+            status_code, payload = handle_plan_request(body, hdr_inspect)
+            self._send_json(status_code, payload)
 
         elif self.path == "/api/v1/parse-intent":
-            from intent.intent_parser import IntentParserEngine
-            prompt = body.get("prompt", "").strip()
-            parsed = IntentParserEngine.parse_intent(prompt)
-            self._send_json(200, parsed)
+            from api.handlers import handle_parse_intent_request
+            status_code, payload = handle_parse_intent_request(body)
+            self._send_json(status_code, payload)
 
         elif self.path == "/api/v1/replan":
-            from engine.replanner import VistaReplannerEngine
-            plan_data = body.get("plan", {})
-            instruction = body.get("instruction", "").strip()
-            constraints_data = body.get("constraints")
-            try:
-                updated_plan = VistaReplannerEngine.replan_itinerary(
-                    current_plan_data=plan_data,
-                    instruction=instruction,
-                    constraints_data=constraints_data
-                )
-                self._send_json(200, updated_plan)
-            except Exception as e:
-                logger.exception(f"Error in replanning: {e}")
-                self._send_json(500, {
-                    "code": "REPLAN_ERROR",
-                    "message": f"Không thể điều chỉnh lịch trình: {str(e)}"
-                })
+            from api.handlers import handle_replan_request
+            status_code, payload = handle_replan_request(body)
+            self._send_json(status_code, payload)
 
         else:
             self._send_json(404, {"error": "Not Found", "path": self.path})
