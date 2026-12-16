@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Scale,
   CheckCircle2,
@@ -16,7 +17,7 @@ interface DebtSettlementMatrixProps {
   members: TripMember[];
   currentUserId?: string;
   onAddMember?: (name: string) => void;
-  onSettleAll?: () => void;
+  onSettleAll?: () => Promise<void> | void;
 }
 
 export function DebtSettlementMatrix({
@@ -28,6 +29,8 @@ export function DebtSettlementMatrix({
 }: DebtSettlementMatrixProps) {
   const [showAddMemberModal, setShowAddMemberModal] = useState(false);
   const [newMemberName, setNewMemberName] = useState('');
+  const [showSettleConfirmModal, setShowSettleConfirmModal] = useState(false);
+  const [isSettlingAll, setIsSettlingAll] = useState(false);
 
   const memberMap = new Map<string, TripMember>();
   members.forEach((m) => memberMap.set(m.userId, m));
@@ -160,33 +163,250 @@ export function DebtSettlementMatrix({
             );
           })}
           {onSettleAll && (
-            <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-end' }}>
+            <div style={{ marginTop: '14px', display: 'flex', justifyContent: 'flex-end' }}>
               <button
                 type="button"
                 id="btn-settle-all-debts"
-                onClick={onSettleAll}
+                onClick={() => setShowSettleConfirmModal(true)}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '6px',
-                  padding: '8px 16px',
-                  background: '#ECFDF5',
-                  color: '#059669',
-                  border: '1.5px solid #A7F3D0',
-                  borderRadius: '8px',
+                  justifyContent: 'center',
+                  gap: '8px',
+                  padding: '10px 20px',
+                  background: 'linear-gradient(180deg, #10B981 0%, #059669 100%)',
+                  color: '#FFFFFF',
+                  border: '1px solid #047857',
+                  borderRadius: '10px',
                   fontWeight: 700,
-                  fontSize: '13px',
+                  fontSize: '13.5px',
                   cursor: 'pointer',
-                  transition: 'all 0.15s ease',
+                  boxShadow: '0 2px 0 #047857, 0 6px 14px rgba(5, 150, 105, 0.24)',
+                  transition: 'transform 0.12s ease, box-shadow 0.12s ease, filter 0.15s ease',
                 }}
               >
-                <CheckCircle2 size={15} />
-                <span>Xác nhận quyết toán toàn bộ</span>
+                <CheckCircle2 size={16} strokeWidth={2.25} />
+                <span>Quyết toán toàn bộ</span>
               </button>
             </div>
           )}
         </div>
       )}
+
+      {/* ─── SETTLE ALL CONFIRMATION MODAL ─── */}
+      {showSettleConfirmModal &&
+        onSettleAll &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 9999,
+              background: 'rgba(15, 23, 42, 0.56)',
+              backdropFilter: 'blur(4px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '20px',
+            }}
+            onClick={() => !isSettlingAll && setShowSettleConfirmModal(false)}
+          >
+            <div
+              style={{
+                background: '#FFFFFF',
+                borderRadius: '18px',
+                maxWidth: '480px',
+                width: '100%',
+                maxHeight: '88vh',
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+                boxShadow: '0 24px 60px rgba(15, 23, 42, 0.32)',
+                border: '1px solid #E2E8F0',
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '16px 20px',
+                  background: 'linear-gradient(135deg, #103B5C 0%, #1675B9 100%)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <span
+                    style={{
+                      width: '30px',
+                      height: '30px',
+                      borderRadius: '9px',
+                      background: 'rgba(255, 255, 255, 0.18)',
+                      color: '#FFFFFF',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <CheckCircle2 size={17} />
+                  </span>
+                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.01em' }}>
+                    Chi tiết quyết toán toàn bộ
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  disabled={isSettlingAll}
+                  onClick={() => setShowSettleConfirmModal(false)}
+                  style={{
+                    width: '30px',
+                    height: '30px',
+                    borderRadius: '8px',
+                    border: '1px solid rgba(255, 255, 255, 0.25)',
+                    background: 'rgba(255, 255, 255, 0.14)',
+                    color: '#FFFFFF',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+
+            <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '14px', background: '#F3F8FC' }}>
+              {/* Summary Strip */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                  gap: '10px',
+                }}
+              >
+                <div style={{ padding: '11px 12px', borderRadius: '11px', background: '#FFFFFF', border: '1px solid #D5E2EE' }}>
+                  <div style={{ fontSize: '11.5px', color: '#475569', fontWeight: 600 }}>Tổng chi đoàn</div>
+                  <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#103B5C', marginTop: '3px' }}>
+                    {formatVnd(summary.totalSpent || 0)}
+                  </div>
+                </div>
+                <div style={{ padding: '11px 12px', borderRadius: '11px', background: '#FFFFFF', border: '1px solid #D5E2EE' }}>
+                  <div style={{ fontSize: '11.5px', color: '#475569', fontWeight: 600 }}>Số khoản cần trả</div>
+                  <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#1675B9', marginTop: '3px' }}>
+                    {(summary.suggestedTransfers || []).length} giao dịch
+                  </div>
+                </div>
+                <div style={{ padding: '11px 12px', borderRadius: '11px', background: '#ECFDF5', border: '1px solid #A7F3D0' }}>
+                  <div style={{ fontSize: '11.5px', color: '#047857', fontWeight: 600 }}>Tổng tất toán</div>
+                  <div style={{ fontSize: '14.5px', fontWeight: 800, color: '#059669', marginTop: '3px' }}>
+                    {formatVnd(
+                      (summary.suggestedTransfers || []).reduce((sum, t) => sum + (Number(t.amount) || 0), 0),
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Transfer Breakdown */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '220px', overflowY: 'auto' }}>
+                {(summary.suggestedTransfers || []).map((t, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      border: '1px solid #D5E2EE',
+                      background: '#FFFFFF',
+                      fontSize: '13px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <strong style={{ color: '#B91C1C' }}>{getMemberDisplayName(t.fromUserId)}</strong>
+                      <ArrowRight size={13} color="#64748B" />
+                      <strong style={{ color: '#047857' }}>{getMemberDisplayName(t.toUserId)}</strong>
+                    </div>
+                    <strong style={{ color: '#103B5C', whiteSpace: 'nowrap', background: '#EFF6FF', padding: '3px 8px', borderRadius: '6px' }}>
+                      {formatVnd(t.amount)}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+
+              {/* Confirmation Prompt */}
+              <div
+                style={{
+                  padding: '11px 13px',
+                  borderRadius: '10px',
+                  background: '#ECFDF5',
+                  border: '1px solid #A7F3D0',
+                  fontSize: '13px',
+                  color: '#065F46',
+                  lineHeight: 1.45,
+                }}
+              >
+                Bạn có chắc chắn muốn xác nhận <strong>quyết toán toàn bộ</strong> các khoản nợ trên không? Sau khi xác nhận, tất cả khoản chia sẽ chuyển sang trạng thái đã tất toán.
+              </div>
+
+              {/* Actions */}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '2px' }}>
+                <button
+                  type="button"
+                  disabled={isSettlingAll}
+                  onClick={() => setShowSettleConfirmModal(false)}
+                  style={{
+                    padding: '9px 16px',
+                    borderRadius: '9px',
+                    border: '1px solid #CBD5E1',
+                    background: '#FFFFFF',
+                    color: '#475569',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  id="btn-confirm-settle-all-modal"
+                  disabled={isSettlingAll}
+                  onClick={async () => {
+                    setIsSettlingAll(true);
+                    try {
+                      await onSettleAll();
+                      setShowSettleConfirmModal(false);
+                    } finally {
+                      setIsSettlingAll(false);
+                    }
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '9px 18px',
+                    borderRadius: '9px',
+                    border: '1px solid #047857',
+                    background: 'linear-gradient(180deg, #10B981 0%, #059669 100%)',
+                    color: '#FFFFFF',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: isSettlingAll ? 'wait' : 'pointer',
+                    boxShadow: '0 2px 0 #047857',
+                  }}
+                >
+                  <CheckCircle2 size={15} />
+                  <span>{isSettlingAll ? 'Đang quyết toán...' : 'Xác nhận quyết toán toàn bộ'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>,
+          document.body,
+        )}
 
       {/* ─── ADD MEMBER MODAL ─── */}
       {showAddMemberModal && onAddMember && (

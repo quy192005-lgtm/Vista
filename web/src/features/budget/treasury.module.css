@@ -4105,7 +4105,7 @@
 
 .vistaTreasuryPage {
   min-height: 100vh;
-  background: #F4F6F9;
+  background: linear-gradient(180deg, #E5F1FB 0%, #F2F7FC 320px, #F4F7FA 100%);
   padding: 24px 32px 64px 32px;
   box-sizing: border-box;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -4128,12 +4128,13 @@
 /* ─── 1. TRIP PANORAMIC BANNER ─── */
 .vistaBannerCard {
   position: relative;
-  background: #FFFFFF;
-  border: 1px solid #E2E8F0;
+  background: linear-gradient(135deg, #FFFFFF 0%, #F7FBFF 100%);
+  border: 1px solid #D3E3F1;
+  border-top: 4px solid #1675B9;
   border-radius: 16px;
   overflow: hidden;
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
-  min-height: 160px;
+  box-shadow: 0 6px 20px rgba(16, 59, 92, 0.08);
+  min-height: 152px;
   display: flex;
   align-items: center;
 }
@@ -4279,9 +4280,9 @@
 }
 
 .vistaBtnPrimary {
-  background: #0F172A;
-  border: 1px solid #0F172A;
-  border-radius: 8px;
+  background: #1675B9;
+  border: 1px solid #1675B9;
+  border-radius: 9px;
   padding: 8px 16px;
   font-size: 13px;
   font-weight: 650;
@@ -4292,12 +4293,12 @@
   cursor: pointer;
   text-decoration: none;
   transition: all 0.15s ease;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+  box-shadow: 0 2px 8px rgba(22, 117, 185, 0.25);
 }
 
 .vistaBtnPrimary:hover {
-  background: #1E293B;
-  border-color: #1E293B;
+  background: #103B5C;
+  border-color: #103B5C;
 }
 
 /* ─── 2. TOP GRID (BUDGET + SETTLEMENT) ─── */
@@ -4318,12 +4319,13 @@
 .vistaCardLedger,
 .vistaCardDonut {
   background: #FFFFFF;
-  border: 1px solid #E2E8F0;
+  border: 1px solid #D5E2EE;
+  border-top: 3px solid #1675B9;
   border-radius: 14px;
   padding: 22px 26px;
   position: relative;
   overflow: hidden;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.03);
+  box-shadow: 0 4px 16px rgba(16, 59, 92, 0.06);
   box-sizing: border-box;
 }
 
@@ -4436,8 +4438,8 @@
 .vistaBudgetStatsRow {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 16px;
-  padding-top: 10px;
+  gap: 10px;
+  padding-top: 12px;
   border-top: 1px solid #F1F5F9;
   position: relative;
   z-index: 2;
@@ -4446,7 +4448,9 @@
 .vistaBudgetStatItem {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 10px;
 }
 
 .vistaBudgetStatLabel {

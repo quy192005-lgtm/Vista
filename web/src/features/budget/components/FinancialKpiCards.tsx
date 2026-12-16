@@ -24,7 +24,7 @@ export function FinancialKpiCards({
 }: FinancialKpiCardsProps) {
   const budget = Number(summary.budgetTotal) || 0;
   const spent = Number(summary.totalSpent) || 0;
-  const remaining = budget > 0 ? (summary.remainingBudget ?? (budget - spent)) : 0;
+  const remaining = budget > 0 ? budget - spent : 0;
 
   const spentPct = budget > 0 ? Math.min(100, Math.round((spent / budget) * 100)) : 0;
 
@@ -67,19 +67,39 @@ export function FinancialKpiCards({
 
       {/* ─── 3 STATS COLUMNS ─── */}
       <div className={styles.vistaBudgetStatsRow}>
-        <div className={styles.vistaBudgetStatItem}>
-          <span className={styles.vistaBudgetStatLabel}>Đã chi</span>
-          <strong className={styles.vistaBudgetStatValue}>{formatVnd(spent)}</strong>
+        <div
+          className={styles.vistaBudgetStatItem}
+          style={{ background: '#EFF6FF', border: '1px solid #DBEAFE' }}
+        >
+          <span className={styles.vistaBudgetStatLabel} style={{ color: '#1E40AF' }}>Đã chi</span>
+          <strong className={styles.vistaBudgetStatValue} style={{ color: '#103B5C' }}>{formatVnd(spent)}</strong>
         </div>
 
-        <div className={styles.vistaBudgetStatItem}>
-          <span className={styles.vistaBudgetStatLabel}>Còn lại</span>
-          <strong className={styles.vistaBudgetStatValue} style={{ color: remaining >= 0 ? '#0F172A' : '#DC2626' }}>
-            {formatVnd(remaining)}
+        <div
+          className={styles.vistaBudgetStatItem}
+          style={{
+            background: remaining >= 0 ? '#ECFDF5' : '#FEF2F2',
+            border: `1px solid ${remaining >= 0 ? '#A7F3D0' : '#FECACA'}`,
+          }}
+        >
+          <span
+            className={styles.vistaBudgetStatLabel}
+            style={{ color: remaining >= 0 ? '#047857' : '#B91C1C' }}
+          >
+            Còn lại
+          </span>
+          <strong
+            className={styles.vistaBudgetStatValue}
+            style={{ color: remaining >= 0 ? '#065F46' : '#DC2626' }}
+          >
+            {remaining < 0 ? `-${formatVnd(remaining)}` : formatVnd(remaining)}
           </strong>
         </div>
 
-        <div className={styles.vistaBudgetStatItem}>
+        <div
+          className={styles.vistaBudgetStatItem}
+          style={{ background: '#F8FAFC', border: '1px solid #E2E8F0' }}
+        >
           <span className={styles.vistaBudgetStatLabel}>Dự toán</span>
           <strong className={styles.vistaBudgetStatValue}>{formatVnd(budget)}</strong>
         </div>

@@ -205,13 +205,20 @@ export function AddExpenseDrawer({
       return;
     }
 
+    const now = new Date();
+    const todayLocalIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const occurredAtIso =
+      occurredAtDate === todayLocalIso
+        ? now.toISOString()
+        : new Date(`${occurredAtDate}T12:00:00`).toISOString();
+
     const payload: CreateExpensePayload = {
       title: title.trim(),
       amount: numericAmount,
       currency: 'VND',
       paidBy: paidBy || currentUserId,
       category,
-      occurredAt: new Date(occurredAtDate).toISOString(),
+      occurredAt: occurredAtIso,
       splitType,
       participantIds: selectedParticipants,
       receiptUrl: receiptUrl || undefined,

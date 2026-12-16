@@ -230,7 +230,9 @@ export default function TripTreasuryPage({ params }: TreasuryPageProps) {
         splits: Array.isArray(e.splits) ? e.splits.map((s: any) => ({
           id: String(s.id), userId: String(s.userId), shareAmount: Number(s.shareAmount),
           settledStatus: s.settledStatus || 'UNSETTLED',
-        })) : [], version: e.version,
+        })) : [],
+        receiptUrl: e.receiptUrl || null,
+        version: e.version,
       })) : [];
       let loadedBackendSummary: TripExpenseSummary | null = null;
       try {
@@ -240,7 +242,12 @@ export default function TripTreasuryPage({ params }: TreasuryPageProps) {
                 tripId: activeTrip.id,
                 totalSpent: Number(apiSum.totalSpent) || 0,
                 budgetTotal: Number(apiSum.budgetTotal) || activeTrip.budgetTotal,
-                remainingBudget: Number(apiSum.remainingBudget) || 0,
+                remainingBudget:
+                  apiSum.remainingBudget !== null &&
+                  apiSum.remainingBudget !== undefined &&
+                  Number(apiSum.remainingBudget) > 0
+                    ? Number(apiSum.remainingBudget)
+                    : (Number(apiSum.budgetTotal) || activeTrip.budgetTotal || 0) - (Number(apiSum.totalSpent) || 0),
                 spentPercentage: Number(apiSum.spentPercentage) || 0,
                 currency: apiSum.currency || 'VND',
                 settlementDeltas: apiSum.settlementDeltas || {},
@@ -311,9 +318,6 @@ export default function TripTreasuryPage({ params }: TreasuryPageProps) {
   // Handle Settle All Expenses (TV4)
   const handleSettleAll = async () => {
     if (!trip) return;
-    if (!confirm('Bạn có chắc chắn muốn xác nhận quyết toán toàn bộ các khoản nợ trong chuyến đi này không?')) {
-      return;
-    }
     try {
       await apiRequest(`/trips/${trip.id}/settlement-accounts/settle-all`, { method: 'POST' });
       await loadTreasuryData();

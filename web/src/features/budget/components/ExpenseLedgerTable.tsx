@@ -219,7 +219,8 @@ export function ExpenseLedgerTable({
             ) : (
               filteredExpenses.map((exp) => {
                 const catMeta = CATEGORY_MAP[exp.category] || CATEGORY_MAP.OTHER;
-                const dateInfo = parseDate(exp.occurredAt);
+                const dateInfo = parseDate(exp.occurredAt || exp.createdAt);
+                const recordedTimeInfo = parseDate(exp.createdAt || exp.occurredAt);
                 const payer = memberMap.get(exp.paidBy);
                 const payerName = payer?.displayName || 'Thành viên';
                 const initial = payerName ? payerName.charAt(0).toUpperCase() : 'U';
@@ -236,11 +237,41 @@ export function ExpenseLedgerTable({
 
                     {/* Description Column */}
                     <td>
-                      <div className={styles.vistaDescCell}>
+                      <div className={styles.vistaDescCell} style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        {exp.receiptUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setViewingReceiptExpense(exp)}
+                            title="Bấm để xem ảnh hóa đơn"
+                            style={{
+                              width: '38px',
+                              height: '38px',
+                              padding: 0,
+                              borderRadius: '8px',
+                              overflow: 'hidden',
+                              border: '1.5px solid #BAE6FD',
+                              background: '#F0F9FF',
+                              flexShrink: 0,
+                              cursor: 'pointer',
+                              boxShadow: '0 2px 6px rgba(22, 117, 185, 0.14)',
+                            }}
+                          >
+                            <img
+                              src={exp.receiptUrl}
+                              alt={`Hóa đơn ${exp.title}`}
+                              style={{
+                                width: '100%',
+                                height: '100%',
+                                objectFit: 'cover',
+                                display: 'block',
+                              }}
+                            />
+                          </button>
+                        )}
                         <div className={styles.vistaDescText}>
                           <strong className={styles.vistaDescTitle}>{exp.title}</strong>
                           <span className={styles.vistaDescSub} style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                            <span>{dateInfo.time ? `Ghi lúc ${dateInfo.time}` : ''}</span>
+                            <span>{recordedTimeInfo.time ? `Ghi lúc ${recordedTimeInfo.time}` : ''}</span>
                             {exp.receiptUrl && (
                               <button
                                 type="button"
@@ -301,9 +332,22 @@ export function ExpenseLedgerTable({
 
                     {/* Amount */}
                     <td style={{ textAlign: 'right' }}>
-                      <strong className={styles.vistaAmountText}>
+                      <span
+                        className={styles.vistaAmountText}
+                        style={{
+                          display: 'inline-block',
+                          padding: '4px 10px',
+                          borderRadius: '8px',
+                          background: '#F0F7FF',
+                          border: '1px solid #DCEBFA',
+                          color: '#103B5C',
+                          fontWeight: 800,
+                          fontVariantNumeric: 'tabular-nums',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
                         {formatVnd(exp.amount)}
-                      </strong>
+                      </span>
                     </td>
 
                     {/* Actions */}
