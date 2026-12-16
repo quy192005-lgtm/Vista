@@ -99,6 +99,16 @@ public class InvitationController {
     return ResponseEntity.ok(invitationService.getMyPendingInvitations(userId, email));
   }
 
+  @GetMapping("/invitations/{id}/preview-by-id")
+  @Operation(
+      summary =
+          "Xem trước thông tin tóm tắt lời mời theo ID (không lộ chi tiết chuyến đi riêng tư)")
+  public ResponseEntity<MyPendingInvitationResponse> previewInvitationById(@PathVariable UUID id) {
+    UUID userId = currentUserProvider.getCurrentUserId();
+    String userEmail = currentUserProvider.getCurrentUser().map(up -> up.getEmail()).orElse(null);
+    return ResponseEntity.ok(invitationService.previewInvitationById(id, userId, userEmail));
+  }
+
   @PostMapping("/invitations/{id}/accept-by-id")
   @Operation(summary = "Chấp nhận lời mời trực tiếp bằng ID (khi đã đăng nhập trên Navbar)")
   public ResponseEntity<InvitationResponse> acceptInvitationById(@PathVariable UUID id) {

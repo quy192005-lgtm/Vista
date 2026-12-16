@@ -758,7 +758,7 @@ export function Navbar({
                               Từ chối
                             </button>
                             <Link
-                              href={inv.token ? `/invitations/${inv.token}` : `/trips/${inv.tripId}`}
+                              href={inv.token ? `/invitations/${inv.token}` : `/invitations/invite-${inv.id}`}
                               onClick={() => setNotificationsOpen(false)}
                               style={{
                                 fontSize: '11.5px',

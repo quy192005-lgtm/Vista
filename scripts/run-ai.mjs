@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -38,20 +39,47 @@ if (!env.INTERNAL_TOKEN && !env.DEV) {
   env.DEV = '1';
 }
 
-console.log('[AI RUNNER] Đang khởi chạy VISTA Python AI Service từ:', aiDir);
+const aiPort = Number(env.PORT || 8000);
 
-const proc = spawn(pythonCmd, ['run.py'], {
-  cwd: aiDir,
-  env,
-  stdio: 'inherit'
-});
+function isPortOpen(port) {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host: '127.0.0.1', port });
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once('error', () => {
+      socket.destroy();
+      resolve(false);
+    });
+    socket.setTimeout(800, () => {
+      socket.destroy();
+      resolve(false);
+    });
+  });
+}
 
-proc.on('exit', (code) => {
-  console.log(`[AI RUNNER] AI Service exited with code ${code}`);
-  process.exit(code ?? 0);
-});
+isPortOpen(aiPort).then((inUse) => {
+  if (inUse) {
+    console.log(`[AI RUNNER] Port ${aiPort} đã chạy sẵn, bỏ qua khởi chạy trùng lặp.`);
+    process.exit(0);
+  }
 
-proc.on('error', (err) => {
-  console.error('[AI SERVICE ERROR] Không thể khởi chạy python run.py:', err);
-  process.exit(1);
+  console.log('[AI RUNNER] Đang khởi chạy VISTA Python AI Service từ:', aiDir);
+
+  const proc = spawn(pythonCmd, ['run.py'], {
+    cwd: aiDir,
+    env,
+    stdio: 'inherit'
+  });
+
+  proc.on('exit', (code) => {
+    console.log(`[AI RUNNER] AI Service exited with code ${code}`);
+    process.exit(code ?? 0);
+  });
+
+  proc.on('error', (err) => {
+    console.error('[AI SERVICE ERROR] Không thể khởi chạy python run.py:', err);
+    process.exit(1);
+  });
 });

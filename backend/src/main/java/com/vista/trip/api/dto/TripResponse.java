@@ -17,6 +17,7 @@ public record TripResponse(
     LocalDate startDate,
     LocalDate endDate,
     String destinationSummary,
+    String coverImageUrl,
     BigDecimal budgetTotal,
     String currency,
     TripStatus status,
@@ -25,13 +26,52 @@ public record TripResponse(
     Instant createdAt,
     Instant updatedAt) {
 
+  public TripResponse(
+      UUID id,
+      UUID ownerId,
+      String title,
+      LocalDate startDate,
+      LocalDate endDate,
+      String destinationSummary,
+      BigDecimal budgetTotal,
+      String currency,
+      TripStatus status,
+      TripVisibility visibility,
+      List<TripMemberResponse> members,
+      Instant createdAt,
+      Instant updatedAt) {
+    this(
+        id,
+        ownerId,
+        title,
+        startDate,
+        endDate,
+        destinationSummary,
+        null,
+        budgetTotal,
+        currency,
+        status,
+        visibility,
+        members,
+        createdAt,
+        updatedAt);
+  }
+
   private static final ZoneId VIETNAM_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
   public static TripResponse from(TripEntity t) {
-    return from(t, LocalDate.now(VIETNAM_ZONE));
+    return from(t, LocalDate.now(VIETNAM_ZONE), t.getCoverImageUrl());
+  }
+
+  public static TripResponse from(TripEntity t, String resolvedCoverImageUrl) {
+    return from(t, LocalDate.now(VIETNAM_ZONE), resolvedCoverImageUrl);
   }
 
   public static TripResponse from(TripEntity t, LocalDate today) {
+    return from(t, today, t.getCoverImageUrl());
+  }
+
+  public static TripResponse from(TripEntity t, LocalDate today, String resolvedCoverImageUrl) {
     List<TripMemberResponse> memberList =
         t.getMembers().stream().map(TripMemberResponse::from).toList();
     TripStatus effectiveStatus =
@@ -43,6 +83,7 @@ public record TripResponse(
         t.getStartDate(),
         t.getEndDate(),
         t.getDestinationSummary(),
+        resolvedCoverImageUrl,
         t.getBudgetTotal(),
         t.getCurrency(),
         effectiveStatus,

@@ -350,7 +350,41 @@ public class InvitationService {
     return result;
   }
 
-  // ── W7-SSOT: Chấp nhận lời mời trực tiếp bằng ID (từ Navbar) ───────────────
+  // ── W7-SSOT: Xem trước & Chấp nhận lời mời trực tiếp bằng ID (từ Navbar) ────
+
+  @Transactional(readOnly = true)
+  public MyPendingInvitationResponse previewInvitationById(
+      UUID invitationId, UUID userId, String userEmail) {
+    Invitation inv = findOrThrow(invitationId);
+    verifyInviteeEmail(inv, userId, userEmail);
+
+    TripEntity trip = tripRepository.findById(inv.getTripId()).orElse(null);
+    String tripTitle = trip != null ? trip.getTitle() : "Chuyến đi VISTA";
+    String destinationSummary = trip != null ? trip.getDestinationSummary() : null;
+    LocalDate startDate = trip != null ? trip.getStartDate() : null;
+    LocalDate endDate = trip != null ? trip.getEndDate() : null;
+
+    UserEntity inviter =
+        inv.getInvitedBy() != null
+            ? userRepository.findById(inv.getInvitedBy()).orElse(null)
+            : null;
+    String inviterName = inviter != null ? inviter.getDisplayName() : "Thành viên VISTA";
+    String inviterAvatar = inviter != null ? inviter.getAvatarUrl() : null;
+
+    return new MyPendingInvitationResponse(
+        inv.getId(),
+        inv.getTripId(),
+        tripTitle,
+        destinationSummary,
+        startDate,
+        endDate,
+        inv.getInvitedBy(),
+        inviterName,
+        inviterAvatar,
+        inv.getStatus(),
+        inv.getExpiresAt(),
+        inv.getCreatedAt());
+  }
 
   public InvitationResponse acceptInvitationById(UUID invitationId, UUID userId) {
     return acceptInvitationById(invitationId, userId, null);

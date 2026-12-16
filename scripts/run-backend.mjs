@@ -27,10 +27,14 @@ for (const envFile of envFiles) {
   }
 }
 
+if (!env.SPRING_PROFILES_ACTIVE) {
+  env.SPRING_PROFILES_ACTIVE = 'demo';
+}
+
 const isWindows = process.platform === 'win32';
 const gradlewCmd = isWindows ? (process.env.ComSpec || 'cmd.exe') : './gradlew';
 const gradlewBatPath = path.join(backendDir, 'gradlew.bat');
-const taskArgs = ['bootRun', ...process.argv.slice(2)];
+const taskArgs = ['bootRun', '-PuseCurrentJvm', ...process.argv.slice(2)];
 const gradlewArgs = isWindows ? ['/c', gradlewBatPath, ...taskArgs] : taskArgs;
 
 const proc = spawn(gradlewCmd, gradlewArgs, {

@@ -145,6 +145,38 @@ class SecurityAuthorizationTest {
   }
 
   @Test
+  void authenticatedUserWithoutAdminRoleCannotAccessAdminEndpoint() throws Exception {
+    String token = "signed.user.token";
+    UUID userId = UUID.fromString("44444444-4444-4444-4444-444444444444");
+    when(jwtTokenService.validateAccessTokenDetailed(token))
+        .thenReturn(JwtTokenService.JwtValidationResult.VALID);
+    when(jwtTokenService.extractClaims(token))
+        .thenReturn(Jwts.claims().subject(userId.toString()).add("email", "user@vista.vn").build());
+    when(jwtTokenService.extractRoles(token)).thenReturn(List.of("ROLE_USER"));
+
+    mockMvc
+        .perform(get("/api/v1/admin/overview").header("Authorization", "Bearer " + token))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+  }
+
+  @Test
+  void invalidRoleCannotSatisfyAdminAuthorization() throws Exception {
+    String token = "signed.invalid-role.token";
+    UUID userId = UUID.fromString("55555555-5555-5555-5555-555555555555");
+    when(jwtTokenService.validateAccessTokenDetailed(token))
+        .thenReturn(JwtTokenService.JwtValidationResult.VALID);
+    when(jwtTokenService.extractClaims(token))
+        .thenReturn(Jwts.claims().subject(userId.toString()).add("email", "role@vista.vn").build());
+    when(jwtTokenService.extractRoles(token)).thenReturn(List.of("ROLE_ADMINISTRATOR"));
+
+    mockMvc
+        .perform(get("/api/v1/admin/overview").header("Authorization", "Bearer " + token))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+  }
+
+  @Test
   @WithMockUser(roles = {"ADMIN"})
   void adminUserCanAccessAdminEndpoint() throws Exception {
     mockMvc

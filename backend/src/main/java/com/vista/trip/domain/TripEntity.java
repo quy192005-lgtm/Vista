@@ -58,6 +58,9 @@ public class TripEntity {
   @Column(name = "visibility", nullable = false, length = 30)
   private TripVisibility visibility = TripVisibility.PRIVATE;
 
+  @Column(name = "cover_image_url", columnDefinition = "TEXT")
+  private String coverImageUrl;
+
   @OneToMany(mappedBy = "trip", cascade = CascadeType.ALL, orphanRemoval = true)
   private List<TripMemberEntity> members = new ArrayList<>();
 
@@ -174,6 +177,14 @@ public class TripEntity {
 
   public void setVisibility(TripVisibility visibility) {
     this.visibility = visibility;
+  }
+
+  public String getCoverImageUrl() {
+    return coverImageUrl;
+  }
+
+  public void setCoverImageUrl(String coverImageUrl) {
+    this.coverImageUrl = coverImageUrl;
   }
 
   public List<TripMemberEntity> getMembers() {

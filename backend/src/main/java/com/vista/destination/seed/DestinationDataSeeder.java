@@ -25,7 +25,6 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 @Component
 @Profile({"dev", "demo"})
@@ -47,7 +46,6 @@ public class DestinationDataSeeder implements CommandLineRunner {
   }
 
   @Override
-  @Transactional
   public void run(String... args) {
     log.info("Checking destination seed data...");
 
@@ -161,8 +159,13 @@ public class DestinationDataSeeder implements CommandLineRunner {
           destination.addImage(imageRef, name, 0);
         }
 
-        destinationRepository.save(destination);
-        insertedCount++;
+        try {
+          destinationRepository.save(destination);
+          insertedCount++;
+        } catch (Exception rowEx) {
+          log.debug("Skipping destination '{}': {}", name, rowEx.getMessage());
+          skippedCount++;
+        }
       }
 
       log.info(

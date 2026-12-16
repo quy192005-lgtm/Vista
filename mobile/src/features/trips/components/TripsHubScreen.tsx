@@ -282,7 +282,7 @@ export function TripsHubScreen() {
               {/* Banner Image */}
               <View style={styles.spotlightBanner}>
                 <Image
-                  source={{ uri: getTripCoverImage(spotlightTrip.destinationSummary) }}
+                  source={{ uri: (spotlightTrip as { coverImageUrl?: string | null }).coverImageUrl || getTripCoverImage(spotlightTrip.destinationSummary) }}
                   style={styles.spotlightImage}
                   resizeMode="cover"
                 />
@@ -401,7 +401,7 @@ export function TripsHubScreen() {
             activeOpacity={0.9}
           >
             <Image
-              source={{ uri: getTripCoverImage(trip.destinationSummary) }}
+              source={{ uri: (trip as { coverImageUrl?: string | null }).coverImageUrl || getTripCoverImage(trip.destinationSummary) }}
               style={styles.secondaryThumb}
               resizeMode="cover"
             />

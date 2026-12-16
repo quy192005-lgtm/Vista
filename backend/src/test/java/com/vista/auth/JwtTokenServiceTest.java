@@ -6,10 +6,19 @@ import com.vista.auth.application.JwtTokenService;
 import com.vista.auth.config.JwtProperties;
 import com.vista.auth.domain.RoleEntity;
 import com.vista.user.domain.UserEntity;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Date;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class JwtTokenServiceTest {
+
+  private static final String TEST_SECRET =
+      "test-secret-key-that-is-long-enough-for-hmac-sha256-compliance-2026!";
 
   private JwtTokenService jwtTokenService;
 
@@ -17,7 +26,7 @@ class JwtTokenServiceTest {
   void setUp() {
     var props =
         new JwtProperties(
-            "test-secret-key-that-is-long-enough-for-hmac-sha256-compliance-2026!",
+            TEST_SECRET,
             3600000L, // 1 hour
             86400000L // 24 hours
             );
@@ -47,6 +56,75 @@ class JwtTokenServiceTest {
   void rejectsInvalidTokens() {
     assertThat(jwtTokenService.validateToken("invalid.jwt.token")).isFalse();
     assertThat(jwtTokenService.validateToken("")).isFalse();
+  }
+
+  @Test
+  void rejectsForgedUnsignedAdminToken() {
+    String payload =
+        java.util.Base64.getUrlEncoder()
+            .withoutPadding()
+            .encodeToString(
+                "{\"sub\":\"11111111-1111-1111-1111-111111111111\",\"type\":\"access\",\"roles\":[\"ROLE_ADMIN\"]}"
+                    .getBytes(StandardCharsets.UTF_8));
+    String forged = "eyJhbGciOiJub25lIn0." + payload + ".";
+
+    assertThat(jwtTokenService.validateAccessTokenDetailed(forged))
+        .isEqualTo(JwtTokenService.JwtValidationResult.INVALID);
+  }
+
+  @Test
+  void rejectsAccessTokenWithWrongSignature() {
+    var otherIssuer =
+        new JwtTokenService(
+            new JwtProperties(
+                "different-secret-key-that-is-long-enough-for-hmac-sha256-compliance!",
+                3600000L,
+                86400000L));
+    var user = new UserEntity("signature@vista.vn", "hashed", "Signature User");
+    user.addRole(new RoleEntity("ADMIN"));
+
+    assertThat(jwtTokenService.validateAccessTokenDetailed(otherIssuer.generateAccessToken(user)))
+        .isEqualTo(JwtTokenService.JwtValidationResult.INVALID);
+  }
+
+  @Test
+  void identifiesExpiredAccessToken() {
+    var key = Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8));
+    var expired =
+        Jwts.builder()
+            .subject(UUID.randomUUID().toString())
+            .claim(JwtTokenService.CLAIM_TYPE, JwtTokenService.TYPE_ACCESS)
+            .issuedAt(Date.from(Instant.now().minusSeconds(120)))
+            .expiration(Date.from(Instant.now().minusSeconds(60)))
+            .signWith(key)
+            .compact();
+
+    assertThat(jwtTokenService.validateAccessTokenDetailed(expired))
+        .isEqualTo(JwtTokenService.JwtValidationResult.EXPIRED);
+  }
+
+  @Test
+  void rejectsSignedTokenWithWrongTypeForAccessAuthentication() {
+    var user = new UserEntity("type@vista.vn", "hashed", "Wrong Type");
+
+    assertThat(
+            jwtTokenService.validateAccessTokenDetailed(jwtTokenService.generateRefreshToken(user)))
+        .isEqualTo(JwtTokenService.JwtValidationResult.INVALID);
+  }
+
+  @Test
+  void missingRolesClaimExtractsAsNoAuthorities() {
+    var key = Keys.hmacShaKeyFor(TEST_SECRET.getBytes(StandardCharsets.UTF_8));
+    var noRoles =
+        Jwts.builder()
+            .subject(UUID.randomUUID().toString())
+            .claim(JwtTokenService.CLAIM_TYPE, JwtTokenService.TYPE_ACCESS)
+            .issuedAt(Date.from(Instant.now()))
+            .expiration(Date.from(Instant.now().plusSeconds(60)))
+            .signWith(key)
+            .compact();
+
+    assertThat(jwtTokenService.extractRoles(noRoles)).isEmpty();
   }
 
   @Test

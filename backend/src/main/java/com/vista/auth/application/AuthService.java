@@ -204,14 +204,9 @@ public class AuthService {
         Instant.now().plusMillis(jwtTokenService.getRefreshTokenExpirationMs()));
 
     var roles =
-        new java.util.ArrayList<>(
-            user.getRoles().stream()
-                .map(r -> r.getCode().startsWith("ROLE_") ? r.getCode() : "ROLE_" + r.getCode())
-                .toList());
-    if (user.getEmail() != null && user.getEmail().toLowerCase().contains("admin")) {
-      if (!roles.contains("ROLE_ADMIN")) roles.add("ROLE_ADMIN");
-      if (!roles.contains("ROLE_MODERATOR")) roles.add("ROLE_MODERATOR");
-    }
+        user.getRoles().stream()
+            .map(r -> r.getCode().startsWith("ROLE_") ? r.getCode() : "ROLE_" + r.getCode())
+            .toList();
 
     auditLogService.logAction(
         user.getId(), "LOGIN_SUCCESS", "USER", user.getId().toString(), "Đăng nhập thành công");

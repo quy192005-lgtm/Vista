@@ -187,6 +187,24 @@ class AuthServiceTest {
   }
 
   @Test
+  void loginResponseRolesComeOnlyFromAssignedRolesEvenWhenEmailContainsAdmin() {
+    var req = new LoginRequest("hackeradmin@vista.vn", "Password123!");
+    var user = new UserEntity("hackeradmin@vista.vn", "hashedPassword", "User A");
+    user.addRole(new RoleEntity("USER"));
+
+    when(userRepository.findByEmailIgnoreCase("hackeradmin@vista.vn"))
+        .thenReturn(Optional.of(user));
+    when(passwordEncoder.matches("Password123!", "hashedPassword")).thenReturn(true);
+    when(jwtTokenService.generateAccessToken(user)).thenReturn("access_token_123");
+    when(jwtTokenService.generateRefreshToken(user)).thenReturn("refresh_token_123");
+    when(jwtTokenService.getRefreshTokenExpirationMs()).thenReturn(604800000L);
+
+    var response = authService.login(req, "192.168.1.1");
+
+    assertThat(response.roles()).containsExactly("ROLE_USER");
+  }
+
+  @Test
   void throwsBadCredentialsWhenPasswordDoesNotMatch() {
     var req = new LoginRequest("user@vista.vn", "WrongPassword!");
     var user = new UserEntity("user@vista.vn", "hashedPassword", "User A");

@@ -20,6 +20,8 @@ export default function InvitationAcceptPage() {
   const params = useParams();
   const router = useRouter();
   const token = typeof params?.token === 'string' ? params.token : '';
+  const isById = token.startsWith('invite-');
+  const invitationIdFromParam = isById ? token.slice('invite-'.length) : '';
 
   const [testState, setTestState] = useState<'PENDING' | 'REVOKED' | 'EXPIRED' | 'ACCEPTED'>('PENDING');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -48,7 +50,10 @@ export default function InvitationAcceptPage() {
       try {
         let data: any = null;
         try {
-          data = await apiRequest<any>(`/invitations/${encodeURIComponent(token)}/preview`);
+          const previewEndpoint = isById
+            ? `/invitations/${encodeURIComponent(invitationIdFromParam)}/preview-by-id`
+            : `/invitations/${encodeURIComponent(token)}/preview`;
+          data = await apiRequest<any>(previewEndpoint);
         } catch (backendErr) {
           // Fallback sang local API Store nếu backend chưa có token này
           const localRes = await fetch(`/api/invitations?token=${encodeURIComponent(token)}`, {
@@ -136,7 +141,10 @@ export default function InvitationAcceptPage() {
 
       try {
         // Gọi trực tiếp Spring Boot API: Single Source of Truth
-        const response = await apiRequest<any>(`/invitations/${encodeURIComponent(token)}/accept`, {
+        const acceptEndpoint = isById
+          ? `/invitations/${encodeURIComponent(invitationIdFromParam)}/accept-by-id`
+          : `/invitations/${encodeURIComponent(token)}/accept`;
+        const response = await apiRequest<any>(acceptEndpoint, {
           method: 'POST',
         });
         accepted = true;
@@ -215,7 +223,10 @@ export default function InvitationAcceptPage() {
 
     try {
       try {
-        await apiRequest<any>(`/invitations/${encodeURIComponent(token)}/decline`, {
+        const declineEndpoint = isById
+          ? `/invitations/${encodeURIComponent(invitationIdFromParam)}/decline-by-id`
+          : `/invitations/${encodeURIComponent(token)}/decline`;
+        await apiRequest<any>(declineEndpoint, {
           method: 'POST',
         });
       } catch {

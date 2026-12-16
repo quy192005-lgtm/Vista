@@ -7,6 +7,7 @@ export interface TripItem {
   startDate: string;
   endDate: string;
   destinationSummary?: string;
+  coverImageUrl?: string | null;
   budgetTotal?: number;
   currency: string;
   status: 'PLANNING' | 'ACTIVE' | 'ONGOING' | 'COMPLETED' | 'CANCELLED';
@@ -32,6 +33,7 @@ export interface CreateTripInput {
   startDate: string;
   endDate: string;
   destinationSummary?: string;
+  coverImageUrl?: string | null;
   budgetTotal?: number;
   currency?: string;
   visibility?: 'PUBLIC' | 'PRIVATE';
@@ -42,6 +44,7 @@ export interface UpdateTripInput {
   startDate?: string;
   endDate?: string;
   destinationSummary?: string;
+  coverImageUrl?: string | null;
   budgetTotal?: number;
   currency?: string;
   visibility?: 'PUBLIC' | 'PRIVATE';

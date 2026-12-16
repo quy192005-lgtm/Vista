@@ -1,6 +1,9 @@
 package com.vista.trip.application;
 
+import com.vista.ai.util.ProvinceAliasResolver;
 import com.vista.common.audit.AuditLogService;
+import com.vista.destination.domain.DestinationImage;
+import com.vista.destination.repository.DestinationRepository;
 import com.vista.trip.api.dto.CreateTripRequest;
 import com.vista.trip.api.dto.TripResponse;
 import com.vista.trip.api.dto.UpdateTripRequest;
@@ -28,12 +31,13 @@ public class TripService {
   private final TripAccessService tripAccessService;
   private final AuditLogService auditLogService;
   private final TripSettlementChecker tripSettlementChecker;
+  private final DestinationRepository destinationRepository;
 
   public TripService(
       TripRepository tripRepository,
       TripMemberRepository tripMemberRepository,
       TripAccessService tripAccessService) {
-    this(tripRepository, tripMemberRepository, tripAccessService, null, null);
+    this(tripRepository, tripMemberRepository, tripAccessService, null, null, null);
   }
 
   public TripService(
@@ -41,7 +45,22 @@ public class TripService {
       TripMemberRepository tripMemberRepository,
       TripAccessService tripAccessService,
       AuditLogService auditLogService) {
-    this(tripRepository, tripMemberRepository, tripAccessService, auditLogService, null);
+    this(tripRepository, tripMemberRepository, tripAccessService, auditLogService, null, null);
+  }
+
+  public TripService(
+      TripRepository tripRepository,
+      TripMemberRepository tripMemberRepository,
+      TripAccessService tripAccessService,
+      AuditLogService auditLogService,
+      TripSettlementChecker tripSettlementChecker) {
+    this(
+        tripRepository,
+        tripMemberRepository,
+        tripAccessService,
+        auditLogService,
+        tripSettlementChecker,
+        null);
   }
 
   @org.springframework.beans.factory.annotation.Autowired
@@ -52,12 +71,15 @@ public class TripService {
       @org.springframework.beans.factory.annotation.Autowired(required = false)
           AuditLogService auditLogService,
       @org.springframework.beans.factory.annotation.Autowired(required = false)
-          TripSettlementChecker tripSettlementChecker) {
+          TripSettlementChecker tripSettlementChecker,
+      @org.springframework.beans.factory.annotation.Autowired(required = false)
+          DestinationRepository destinationRepository) {
     this.tripRepository = tripRepository;
     this.tripMemberRepository = tripMemberRepository;
     this.tripAccessService = tripAccessService;
     this.auditLogService = auditLogService;
     this.tripSettlementChecker = tripSettlementChecker;
+    this.destinationRepository = destinationRepository;
   }
 
   /** Tạo trip mới — owner tự động trở thành thành viên OWNER. */
@@ -78,13 +100,21 @@ public class TripService {
       trip.setCurrency(request.currency());
     if (request.visibility() != null) trip.setVisibility(request.visibility());
 
+    String resolvedCover =
+        (request.coverImageUrl() != null && !request.coverImageUrl().isBlank())
+            ? request.coverImageUrl().trim()
+            : resolveCoverImageUrl(request.destinationId(), request.destinationSummary());
+    if (resolvedCover != null && !resolvedCover.isBlank()) {
+      trip.setCoverImageUrl(resolvedCover);
+    }
+
     TripEntity saved = tripRepository.save(trip);
 
     // Owner cũng là member đầu tiên với role OWNER
     TripMemberEntity ownerMember = new TripMemberEntity(saved, ownerId, TripMemberRole.OWNER);
     tripMemberRepository.save(ownerMember);
 
-    return TripResponse.from(tripRepository.findById(saved.getId()).orElseThrow());
+    return toTripResponse(tripRepository.findById(saved.getId()).orElseThrow());
   }
 
   /** Lấy thông tin trip — chỉ member hoặc owner mới xem được. */
@@ -92,13 +122,15 @@ public class TripService {
   public TripResponse getTrip(UUID tripId, UUID requesterId) {
     tripAccessService.requireMember(tripId, requesterId);
     TripEntity trip = findTripOrThrow(tripId);
-    return TripResponse.from(trip);
+    return toTripResponse(trip);
   }
 
   /** Lấy danh sách trip của user hiện tại (owner + member). */
   @Transactional(readOnly = true)
   public List<TripResponse> getMyTrips(UUID userId) {
-    return tripRepository.findAllAccessibleByUser(userId).stream().map(TripResponse::from).toList();
+    return tripRepository.findAllAccessibleByUser(userId).stream()
+        .map(this::toTripResponse)
+        .toList();
   }
 
   /** Cập nhật trip — chỉ owner mới được phép. */
@@ -117,7 +149,90 @@ public class TripService {
     if (request.status() != null) trip.setStatus(request.status());
     if (request.visibility() != null) trip.setVisibility(request.visibility());
 
-    return TripResponse.from(tripRepository.save(trip));
+    if (request.coverImageUrl() != null && !request.coverImageUrl().isBlank()) {
+      trip.setCoverImageUrl(request.coverImageUrl().trim());
+    } else if (request.destinationId() != null || request.destinationSummary() != null) {
+      String summary =
+          request.destinationSummary() != null
+              ? request.destinationSummary()
+              : trip.getDestinationSummary();
+      String resolvedCover = resolveCoverImageUrl(request.destinationId(), summary);
+      if (resolvedCover != null && !resolvedCover.isBlank()) {
+        trip.setCoverImageUrl(resolvedCover);
+      }
+    }
+
+    return toTripResponse(tripRepository.save(trip));
+  }
+
+  private TripResponse toTripResponse(TripEntity trip) {
+    String cover = trip.getCoverImageUrl();
+    if ((cover == null || cover.isBlank()) && trip.getDestinationSummary() != null) {
+      cover = resolveCoverImageUrl(null, trip.getDestinationSummary());
+    }
+    return TripResponse.from(trip, cover);
+  }
+
+  private String resolveCoverImageUrl(UUID destinationId, String destinationSummary) {
+    if (destinationRepository == null) {
+      return null;
+    }
+    try {
+      if (destinationId != null) {
+        var exact = destinationRepository.findByIdWithDetails(destinationId);
+        if (exact.isPresent()) {
+          String img =
+              exact.get().getImages().stream()
+                  .map(DestinationImage::getStoragePath)
+                  .filter(p -> p != null && !p.isBlank())
+                  .findFirst()
+                  .orElse(null);
+          if (img != null) {
+            return img;
+          }
+        }
+      }
+
+      if (destinationSummary == null || destinationSummary.isBlank()) {
+        return null;
+      }
+
+      String trimmed = destinationSummary.trim();
+      var byFullName = destinationRepository.findTopPublishedImageByName(trimmed);
+      if (byFullName.isPresent() && !byFullName.get().isBlank()) {
+        return byFullName.get();
+      }
+
+      String[] parts = trimmed.split("[,\\-–|/]+");
+      for (String rawPart : parts) {
+        String part = rawPart.trim();
+        if (part.length() < 2) continue;
+        var byPartName = destinationRepository.findTopPublishedImageByName(part);
+        if (byPartName.isPresent() && !byPartName.get().isBlank()) {
+          return byPartName.get();
+        }
+      }
+
+      String canonicalProvince = ProvinceAliasResolver.resolveProvinceName(trimmed);
+      if (canonicalProvince != null && !canonicalProvince.isBlank()) {
+        var byProvince = destinationRepository.findTopPublishedImageByProvince(canonicalProvince);
+        if (byProvince.isPresent() && !byProvince.get().isBlank()) {
+          return byProvince.get();
+        }
+      }
+
+      for (String rawPart : parts) {
+        String part = rawPart.trim();
+        if (part.length() < 2) continue;
+        var byPartProv = destinationRepository.findTopPublishedImageByProvince(part);
+        if (byPartProv.isPresent() && !byPartProv.get().isBlank()) {
+          return byPartProv.get();
+        }
+      }
+    } catch (Exception ignored) {
+      // Non-fatal: fallback gracefully if destination lookup fails
+    }
+    return null;
   }
 
   /** Xóa trip — chỉ owner mới được phép, chặn xóa khi còn công nợ (TV4/TV2). */

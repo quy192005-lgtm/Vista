@@ -1580,7 +1580,7 @@ export default function TripDetailPage() {
           budgetSpent: 0,
           progressPercent: 0,
           members: formattedMembers,
-          image: getDestinationHeroImage(dest),
+          image: serverTrip.coverImageUrl || serverTrip.imageUrl || getDestinationHeroImage(dest),
           treasuryPath: `/trips/${serverTrip.id}/treasury`,
           itineraryDays: itinerary,
           alertType: undefined,

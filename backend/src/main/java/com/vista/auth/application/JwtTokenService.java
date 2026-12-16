@@ -108,7 +108,7 @@ public class JwtTokenService {
       extractClaims(token);
       return true;
     } catch (JwtException | IllegalArgumentException e) {
-      log.warn("Invalid JWT token: {}", e.getMessage());
+      log.warn("Rejected invalid JWT token");
       return false;
     }
   }
@@ -125,10 +125,10 @@ public class JwtTokenService {
           ? JwtValidationResult.VALID
           : JwtValidationResult.INVALID;
     } catch (ExpiredJwtException e) {
-      log.debug("Expired JWT access token: {}", e.getMessage());
+      log.debug("Rejected expired JWT access token");
       return JwtValidationResult.EXPIRED;
     } catch (JwtException | IllegalArgumentException e) {
-      log.warn("Invalid JWT access token: {}", e.getMessage());
+      log.warn("Rejected invalid JWT access token");
       return JwtValidationResult.INVALID;
     }
   }
@@ -154,7 +154,7 @@ public class JwtTokenService {
       var type = claims.get(CLAIM_TYPE, String.class);
       return TYPE_REFRESH.equalsIgnoreCase(type);
     } catch (JwtException | IllegalArgumentException e) {
-      log.warn("Invalid JWT refresh token: {}", e.getMessage());
+      log.warn("Rejected invalid JWT refresh token");
       return false;
     }
   }

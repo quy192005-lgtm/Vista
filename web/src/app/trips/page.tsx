@@ -921,6 +921,39 @@ export default function TripsPage() {
   const [autoSeedItinerary, setAutoSeedItinerary] = useState(false);
   const [isCreatingTrip, setIsCreatingTrip] = useState(false);
   const [joinCode, setJoinCode] = useState('');
+  const [destSearchQuery, setDestSearchQuery] = useState('');
+  const [destSuggestions, setDestSuggestions] = useState<Array<{ id: string; name: string; province: string; imageUrl?: string | null }>>([]);
+  const [isSearchingDest, setIsSearchingDest] = useState(false);
+  const [selectedDestPlace, setSelectedDestPlace] = useState<{ id: string; name: string; province: string; imageUrl?: string | null } | null>(null);
+
+  useEffect(() => {
+    if (!showCreateModal) return;
+    const q = destSearchQuery.trim();
+    if (q.length < 2) {
+      setDestSuggestions([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setIsSearchingDest(true);
+      try {
+        const res = await apiRequest<{ items?: Array<{ id: string; name: string; province: string; imageUrl?: string | null }> }>(
+          `/destinations?search=${encodeURIComponent(q)}&size=6`
+        );
+        if (!cancelled) {
+          setDestSuggestions(Array.isArray(res?.items) ? res.items : []);
+        }
+      } catch {
+        if (!cancelled) setDestSuggestions([]);
+      } finally {
+        if (!cancelled) setIsSearchingDest(false);
+      }
+    }, 280);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [destSearchQuery, showCreateModal]);
 
   const calculateDuration = (startStr: string, endStr: string) => {
     try {
@@ -1266,6 +1299,8 @@ export default function TripsPage() {
           budgetTotal: parsedBudget,
           currency: 'VND',
           visibility: newVisibility,
+          ...(selectedDestPlace?.id ? { destinationId: selectedDestPlace.id } : {}),
+          ...(selectedDestPlace?.imageUrl ? { coverImageUrl: selectedDestPlace.imageUrl } : {}),
         }),
       });
 
@@ -1328,6 +1363,9 @@ export default function TripsPage() {
       setCustomCityName('');
       setIsCustomCity(false);
       setNewVisibility('PRIVATE');
+      setDestSearchQuery('');
+      setDestSuggestions([]);
+      setSelectedDestPlace(null);
       showToast(
         autoSeedItinerary
           ? `🎉 Đã tạo chuyến đi "${newTitle}" kèm lộ trình ảnh mẫu!`
@@ -2236,6 +2274,127 @@ export default function TripsPage() {
 
                 <div className={styles.cityHintText}>
                   💡 <span>Xác định rõ thành phố giúp AI Planner đề xuất chính xác các địa điểm, vé tham quan và tối ưu cung đường.</span>
+                </div>
+
+                {/* Tìm & chọn địa điểm cụ thể từ Database để lấy đúng ảnh địa điểm */}
+                <div style={{ marginTop: 10, width: '100%' }}>
+                  <label className={styles.formLabel} style={{ marginBottom: 4 }}>
+                    <span>HOẶC CHỌN ĐỊA ĐIỂM CỤ THỂ (TỪ DATABASE)</span>
+                    <span className={styles.formLabelHint}>Tùy chọn</span>
+                  </label>
+                  <input
+                    type="text"
+                    className={styles.formInput}
+                    style={{ width: '100%', boxSizing: 'border-box' }}
+                    placeholder="Gõ tên địa điểm (VD: Vịnh Hạ Long, Cầu Rồng, Bà Nà Hills...)"
+                    value={destSearchQuery}
+                    onChange={(e) => {
+                      setDestSearchQuery(e.target.value);
+                      if (!e.target.value.trim()) setSelectedDestPlace(null);
+                    }}
+                  />
+                  {selectedDestPlace && (
+                    <div
+                      style={{
+                        marginTop: 6,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '8px 10px',
+                        borderRadius: 10,
+                        background: '#F0F9FF',
+                        border: '1px solid #BAE6FD',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                        {selectedDestPlace.imageUrl && (
+                          <img
+                            src={selectedDestPlace.imageUrl}
+                            alt={selectedDestPlace.name}
+                            style={{ width: 42, height: 32, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
+                          />
+                        )}
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0369A1', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            ✓ {selectedDestPlace.name}
+                          </div>
+                          <div style={{ fontSize: 11, color: '#64748B' }}>{selectedDestPlace.province}</div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedDestPlace(null);
+                          setDestSearchQuery('');
+                        }}
+                        style={{ background: 'none', border: 'none', color: '#64748B', cursor: 'pointer', fontSize: 12, fontWeight: 700 }}
+                      >
+                        Bỏ chọn
+                      </button>
+                    </div>
+                  )}
+                  {isSearchingDest && (
+                    <div style={{ fontSize: 11.5, color: '#64748B', marginTop: 4 }}>Đang tìm địa điểm trong database...</div>
+                  )}
+                  {!isSearchingDest && destSuggestions.length > 0 && !selectedDestPlace && (
+                    <div
+                      style={{
+                        marginTop: 6,
+                        border: '1px solid #E2E8F0',
+                        borderRadius: 10,
+                        background: '#FFFFFF',
+                        maxHeight: 170,
+                        overflowY: 'auto',
+                        boxShadow: '0 6px 18px rgba(15,23,42,0.08)',
+                      }}
+                    >
+                      {destSuggestions.map((d) => (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedDestPlace(d);
+                            setDestSearchQuery(d.name);
+                            setDestSuggestions([]);
+                            setIsCustomCity(true);
+                            setCustomCityName(`${d.name}, ${d.province}`);
+                            setNewDestination(`${d.name}, ${d.province}`);
+                            if (!newTitle.trim() || newTitle.includes('Khám phá')) {
+                              const dur = calculateDuration(newStartDate, newEndDate);
+                              setNewTitle(`Khám phá ${d.name} (${dur})`);
+                            }
+                          }}
+                          style={{
+                            width: '100%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
+                            padding: '8px 10px',
+                            border: 'none',
+                            borderBottom: '1px solid #F1F5F9',
+                            background: 'transparent',
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                          }}
+                        >
+                          {d.imageUrl ? (
+                            <img
+                              src={d.imageUrl}
+                              alt={d.name}
+                              style={{ width: 40, height: 30, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
+                            />
+                          ) : (
+                            <div style={{ width: 40, height: 30, borderRadius: 6, background: '#E2E8F0', flexShrink: 0 }} />
+                          )}
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0F172A' }}>{d.name}</div>
+                            <div style={{ fontSize: 11, color: '#64748B' }}>{d.province}</div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
